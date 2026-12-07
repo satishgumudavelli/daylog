@@ -13,7 +13,7 @@ NOISE = re.compile(r"google\.com/search|media-cdn|^blob:|/key/[0-9a-f]{20,}$")
 
 ap = argparse.ArgumentParser()
 ap.add_argument("date")
-ap.add_argument("--repos", nargs="*", default=["/var/www/html/prime-cabinetry"])
+ap.add_argument("--repos", nargs="*", default=["."])
 ap.add_argument("--author", default=None, help="git author filter (default: git config user.name)")
 ap.add_argument("--no-claude", action="store_true", help="skip Claude Code sessions")
 ap.add_argument("--full", action="store_true", help="show every page, not deduped by path")

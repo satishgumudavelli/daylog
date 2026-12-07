@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Day Log
+Comment=Daily work report from browser history, Claude Code sessions and git commits
+Exec=daylog-gui
+Icon=daylog
+Terminal=false
+Categories=Utility;Office;

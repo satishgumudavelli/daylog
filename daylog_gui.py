@@ -7,7 +7,7 @@ from tkinter import filedialog, scrolledtext
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CFG = os.path.expanduser("~/.config/daylog.json")
-cfg = {"repos": ["/var/www/html/prime-cabinetry"], "selected": ["/var/www/html/prime-cabinetry"]}
+cfg = {"repos": [], "selected": []}
 try:
     cfg.update(json.load(open(CFG)))
 except (OSError, ValueError):
@@ -20,10 +20,11 @@ def save_cfg(*_):
 
 root = tk.Tk()
 root.title("Day Log")
-try:
-    root.iconphoto(True, tk.PhotoImage(file=os.path.expanduser("~/.local/share/icons/daylog.png")))
-except tk.TclError:
-    pass
+for p in (os.path.join(HERE, "daylog.png"), "/usr/share/icons/hicolor/256x256/apps/daylog.png",
+          os.path.expanduser("~/.local/share/icons/daylog.png")):
+    if os.path.exists(p):
+        root.iconphoto(True, tk.PhotoImage(file=p))
+        break
 root.geometry("1150x750")
 
 # ---- date picker (stdlib popup calendar) ----
@@ -94,7 +95,7 @@ def add_repo(paths=None):
 
 def choose_folders():  # multi-select folder dialog (Tk's native one is single-select)
     win = tk.Toplevel(root); win.title("Choose repo folders"); win.geometry("800x650"); win.transient(root); win.grab_set()
-    base = tk.StringVar(value=cfg.get("base", "/var/www/html"))
+    base = tk.StringVar(value=cfg.get("base", os.path.expanduser("~")))
     gitonly = tk.BooleanVar(value=True)
     bar = tk.Frame(win); bar.pack(fill="x", padx=8, pady=6)
     tk.Entry(bar, textvariable=base).pack(side="left", fill="x", expand=True)
@@ -130,8 +131,8 @@ def choose_folders():  # multi-select folder dialog (Tk's native one is single-s
     tk.Button(bot, text="Add selected", command=ok, bg="#2b5797", fg="white").pack(side="right", padx=4)
     fill()
 
-def scan():  # add every git repo directly under /var/www/html
-    add_repo(sorted(os.path.dirname(g) for g in glob.glob("/var/www/html/*/.git")))
+def scan():  # add every git repo directly under the last-used base folder
+    add_repo(sorted(os.path.dirname(g) for g in glob.glob(os.path.join(cfg.get("base", os.path.expanduser("~")), "*", ".git"))))
 
 def select_all(*_):
     lb.selection_set(0, "end"); save_cfg()
@@ -146,7 +147,7 @@ def remove():
     save_cfg()
 
 bf = tk.Frame(rf); bf.pack(side="right", padx=4)
-for t, f in (("Select all", select_all), ("Clear selection", clear_sel), ("+ Folders...", choose_folders), ("Scan /var/www/html", scan), ("Remove selected", remove)):
+for t, f in (("Select all", select_all), ("Clear selection", clear_sel), ("+ Folders...", choose_folders), ("Scan base folder", scan), ("Remove selected", remove)):
     tk.Button(bf, text=t, command=f).pack(fill="x", pady=1)
 
 # ---- report ----
