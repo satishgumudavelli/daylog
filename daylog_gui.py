@@ -16,6 +16,7 @@ except (OSError, ValueError):
 def save_cfg(*_):
     cfg["selected"] = [lb.get(i) for i in lb.curselection()]
     cfg["repos"] = list(lb.get(0, "end"))
+    cfg["author"] = author.get()
     json.dump(cfg, open(CFG, "w"), indent=1)
 
 root = tk.Tk()
@@ -73,6 +74,11 @@ tk.Entry(top, textvariable=d, width=11).pack(side="left", padx=4)
 tk.Button(top, text="📅", command=pick_date).pack(side="left")
 full = tk.BooleanVar()
 tk.Checkbutton(top, text="Full URLs", variable=full).pack(side="left", padx=10)
+tk.Label(top, text="Author(s)").pack(side="left")
+author = tk.StringVar(value=cfg.get("author", ""))
+ae = tk.Entry(top, textvariable=author, width=28); ae.pack(side="left", padx=4)
+ae.bind("<FocusOut>", save_cfg)
+tk.Label(top, text="comma-separated names/emails; * = all; blank = git user.name", fg="#666").pack(side="left")
 tk.Button(top, text="Run", command=lambda: run(), bg="#2b5797", fg="white").pack(side="left", padx=4)
 
 # ---- repo multi-select ----
@@ -162,6 +168,9 @@ def run(*_):
     cmd = [sys.executable, os.path.join(HERE, "daylog.py"), d.get(), "--repos", *repos]
     if full.get():
         cmd.append("--full")
+    if author.get().strip():
+        cmd += ["--author", author.get().strip()]
+    save_cfg()
     out.delete("1.0", "end")
     out.insert("end", "Running...\n"); out.update()
     r = subprocess.run(cmd, capture_output=True, text=True)

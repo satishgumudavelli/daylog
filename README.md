@@ -13,8 +13,8 @@ Everything is read from local files. No network, no API calls, **no Claude token
 ## Install (Debian / Ubuntu)
 
 ```bash
-./build_deb.sh            # creates dist/daylog_1.0.0_all.deb
-sudo apt install ./dist/daylog_1.0.0_all.deb
+./build_deb.sh 1.0.1      # creates dist/daylog_1.0.1_all.deb
+sudo apt install ./dist/daylog_1.0.1_all.deb
 ```
 
 Then open **Day Log** from the app menu, or run `daylog-gui`.
@@ -34,6 +34,7 @@ Options: `--full` (every URL, not de-duplicated), `--no-claude` (skip Claude ses
 
 ## Using the window
 
+- **Author(s)**: git author names or emails, comma-separated (`*` = everyone; blank = `git config user.name`). Matching is case-insensitive. Needed when your commits use a different name on another PC. If nothing matches, the report lists who did commit that day.
 - Pick a date with the 📅 button (or type `YYYY-MM-DD`), press **Run** or Enter.
 - **Repos**: `+ Folders...` opens a multi-select dialog (git repos under a base folder); `Scan base folder` adds them all; Ctrl+A / *Select all* then *Remove selected* clears the list. The list and your selection are saved in `~/.config/daylog.json`.
 

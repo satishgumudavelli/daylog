@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Daily work log from browser history + git commits.
 
-Usage: daylog.py YYYY-MM-DD [--repos DIR ...] [--author NAME] [--full]
+Usage: daylog.py YYYY-MM-DD [--repos DIR ...] [--author "NAME,EMAIL,..."] [--full]
 """
 import argparse, glob, os, re, shutil, sqlite3, subprocess, tempfile
 from datetime import datetime, timedelta, timezone
@@ -14,7 +14,7 @@ NOISE = re.compile(r"google\.com/search|media-cdn|^blob:|/key/[0-9a-f]{20,}$")
 ap = argparse.ArgumentParser()
 ap.add_argument("date")
 ap.add_argument("--repos", nargs="*", default=["."])
-ap.add_argument("--author", default=None, help="git author filter (default: git config user.name)")
+ap.add_argument("--author", default=None, help="git author(s), comma-separated names/emails; * = everyone (default: git config user.name)")
 ap.add_argument("--no-claude", action="store_true", help="skip Claude Code sessions")
 ap.add_argument("--full", action="store_true", help="show every page, not deduped by path")
 a = ap.parse_args()
@@ -149,11 +149,28 @@ if not a.no_claude:
         print("(none)")
 
 # ---- git commits ----
-author = a.author or subprocess.run(["git", "config", "user.name"], capture_output=True, text=True).stdout.strip()
-print(f"\n=== GIT COMMITS (author~{author}) ===")
+# --author may hold several names/emails, comma-separated (any match counts); "*" = everyone.
+def git(r, *args):
+    return subprocess.run(["git", "-C", r, *args], capture_output=True, text=True)
+authors = [x.strip() for x in (a.author or git(".", "config", "user.name").stdout.strip()).split(",") if x.strip()]
+everyone = "*" in authors or not authors
+print(f"\n=== GIT COMMITS (author: {'everyone' if everyone else ', '.join(authors)}) ===")
+if not a.repos:
+    print("No repo selected. Tick one or more repos in the list.")
+when = [f"--since={start:%Y-%m-%d %H:%M:%S}", f"--until={end:%Y-%m-%d %H:%M:%S}"]
 for r in a.repos:
-    out = subprocess.run(
-        ["git", "-C", r, "log", "--all", f"--since={start:%Y-%m-%d %H:%M:%S}", f"--until={end:%Y-%m-%d %H:%M:%S}",
-         f"--author={author}", "--format=%ad %h %s", "--date=format:%H:%M"],
-        capture_output=True, text=True).stdout.strip()
-    print(f"[{r}]\n{out or '(none)'}")
+    print(f"[{r}]")
+    if git(r, "rev-parse", "--git-dir").returncode:
+        print("  not a git repo (or git is not installed)")
+        continue
+    flt = [] if everyone else [f"--author={x}" for x in authors]  # repeated --author = OR
+    out = git(r, "log", "--all", "-i", *when, *flt, "--format=%ad %h %s", "--date=format:%H:%M").stdout.strip()
+    if out:
+        print(out)
+        continue
+    print("  (none)")
+    seen = git(r, "log", "--all", *when, "--format=%an <%ae>").stdout.split("\n")
+    seen = sorted({x for x in seen if x})
+    if seen:  # commits exist that day, just by someone else: say who
+        print("  commits that day exist from: " + "; ".join(seen))
+        print("  -> put one of these names or emails in the Author field")
