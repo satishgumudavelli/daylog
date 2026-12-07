@@ -4,6 +4,12 @@ Shows what you worked on for a chosen date, in one window:
 
 - **Time by task**: estimated minutes per ticket (e.g. `PRIM-1234`), merged from browser activity, Claude Code sessions and Teams meetings, with a web / claude / meeting split and the number of commits.
 - **Meetings**: calls and meetings you were in, read from the Teams for Linux profile.
+- **PC activity**: when the PC was on or asleep (system logs) and quiet stretches with no activity, with an estimate of time actively at the PC. Ubuntu does not log screen lock, so locked time shows as quiet.
+- **Editor activity**: files saved in Cursor / VS Code (their local history), per project.
+- **Terminal activity**: commands from `~/.zsh_history` (needs `EXTENDED_HISTORY`) or timestamped `~/.bash_history`; tools used and notable commands. Secrets (passwords, tokens, long keys) are masked, but check before sharing a report.
+- **Sites**: browser time by group (Admin panels, Jira, Bitbucket / GitHub, Docs & Drive, Chat & mail, Monitoring & infra, AI tools, Sites under test, Non-work, Other) and by site.
+- **Activity highlights**: what the pages say you did: test orders, quote flows tested, admin records edited, config opened, cache flushed, pull requests, Jira tickets, logs, imports/exports, documents.
+- **Searches & downloads** from the browser.
 - **Browser timeline**: pages visited, de-duplicated, with idle gaps marked.
 - **Tickets touched**: Jira keys found on Jira / Bitbucket pages.
 - **Claude Code sessions**: sessions for that day with title, active time and your first prompts.
@@ -45,8 +51,16 @@ Options: `--full` (every URL, not de-duplicated), `--no-claude` (skip Claude ses
 |---|---|
 | Browser | Brave, Chrome, Chromium `History` files under `~/.config` (copied first; the live file is locked) |
 | Claude Code | `~/.claude/projects/*/*.jsonl` |
+| Browser downloads | same `History` file, `downloads` table |
+| Terminal | `~/.zsh_history`, `~/.bash_history` |
+| Editor | `~/.config/Cursor/User/History`, `~/.config/Code/User/History` |
+| PC on / asleep | `last -x reboot`, kernel journal (`journalctl -k`) |
 | Teams meetings | `~/.config/teams-for-linux/Partitions/*/IndexedDB` (read-only; finished calls only) |
 | Git | `git log --all` in the selected repos, filtered by `git config user.name` |
+
+## Work / non-work sites
+
+**Work/non-work sites...** lists the day's sites with a tick box for non-work. Ticked sites are left out of task time and shown as `Non-work / personal`. Saved in `~/.config/daylog.json` (`nonwork_domains`, `work_domains`) and applied to every day. YouTube, LinkedIn and similar start as non-work.
 
 ## Reassigning Claude sessions
 

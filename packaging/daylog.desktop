@@ -6,3 +6,5 @@ Exec=daylog-gui
 Icon=daylog
 Terminal=false
 Categories=Utility;Office;
+StartupWMClass=Daylog
+StartupNotify=true

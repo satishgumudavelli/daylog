@@ -1,5 +1,5 @@
 """Minimal read-only LevelDB table (.ldb) + log (.log) reader with Snappy. Stdlib only."""
-import struct, glob, os
+import json, struct, glob, os
 
 def varint(b, i):
     r = s = 0
@@ -70,29 +70,59 @@ from datetime import datetime, timedelta
 ROOT = os.path.expanduser("~/.config/teams-for-linux/Partitions")
 
 
+CACHE = os.path.expanduser("~/.cache/daylog/teams.json")
+
+
+def _scan(path, ended, topics):
+    it = table_values(path) if path.endswith(".ldb") else log_values(path)
+    for _k, v in it:
+        if b"topic" in v:
+            for m in re.finditer(rb'\x05topic"(.)', v):
+                n = m.group(1)[0]
+                t = v[m.end():m.end() + n].decode("utf8", "ignore")
+                c = re.search(rb"(19:[A-Za-z0-9_\-]{10,60}@thread\.[a-z0-9]+)", v[max(0, m.start() - 3000):m.start() + 3000])
+                if c and t.isprintable() and len(t) > 2:
+                    topics[c.group(1).decode()] = t
+        if b"Event/Call" in v and b"<ended/>" in v:
+            c = re.search(rb"(19:[A-Za-z0-9_\-.:@]+?@[a-z0-9.]+)", v)
+            i = re.search(rb'\x02id"\x0d(\d{13})', v) or re.search(rb'"id"[^\d]{0,3}(\d{13})"', v)
+            parts = re.findall(rb"<displayName>([^<]*)</displayName><duration>(\d+)</duration>", v)
+            if c and i:
+                ended[c.group(1).decode() + "|" + i.group(1).decode()] = [(a.decode("utf8", "ignore"), int(b)) for a, b in parts]
+
+
 def meetings(start, end, me_tokens):
     """Meetings/calls you were in that ENDED between start and end (aware datetimes).
     Source: Teams' IndexedDB. Each finished call leaves an 'Event/Call' chat record with the
-    end time (message id, epoch ms) and every participant's seconds in the call."""
+    end time (message id, epoch ms) and every participant's seconds in the call.
+    Files are scanned once and cached (~/.cache/daylog/teams.json); only new or changed files are re-read."""
+    try:
+        cache = json.load(open(CACHE))
+    except (OSError, ValueError):
+        cache = {}
+    done, ended, topics = cache.get("files", {}), cache.get("ended", {}), cache.get("topics", {})
     dirs = glob.glob(ROOT + "/*/IndexedDB/*.leveldb") + glob.glob(ROOT + "/*/WebStorage/*/IndexedDB/*.leveldb")
-    ended, topics = {}, {}
+    changed = False
     for d in dirs:
-        for _f, _k, v in all_values(d):
-            if b"topic" in v:
-                for m in re.finditer(rb'\x05topic"(.)', v):
-                    n = m.group(1)[0]
-                    t = v[m.end():m.end() + n].decode("utf8", "ignore")
-                    c = re.search(rb"(19:[A-Za-z0-9_\-]{10,60}@thread\.[a-z0-9]+)", v[max(0, m.start() - 3000):m.start() + 3000])
-                    if c and t.isprintable() and len(t) > 2:
-                        topics[c.group(1).decode()] = t
-            if b"Event/Call" in v and b"<ended/>" in v:
-                c = re.search(rb"(19:[A-Za-z0-9_\-.:@]+?@[a-z0-9.]+)", v)
-                i = re.search(rb'\x02id"\x0d(\d{13})', v) or re.search(rb'"id"[^\d]{0,3}(\d{13})"', v)
-                parts = re.findall(rb"<displayName>([^<]*)</displayName><duration>(\d+)</duration>", v)
-                if c and i:
-                    ended[(c.group(1).decode(), i.group(1).decode())] = [(a.decode("utf8", "ignore"), int(b)) for a, b in parts]
+        for f in glob.glob(os.path.join(d, "*.ldb")) + glob.glob(os.path.join(d, "*.log")):
+            mt = os.path.getmtime(f)
+            if done.get(f) == mt:
+                continue
+            try:
+                _scan(f, ended, topics)
+            except Exception:
+                continue
+            done[f] = mt
+            changed = True
+    if changed:
+        try:
+            os.makedirs(os.path.dirname(CACHE), exist_ok=True)
+            json.dump({"files": done, "ended": ended, "topics": topics}, open(CACHE, "w"))
+        except OSError:
+            pass
     out = []
-    for (conv, ms), parts in ended.items():
+    for key, parts in ended.items():
+        conv, ms = key.split("|")
         t_end = datetime.fromtimestamp(int(ms) / 1000).astimezone()
         mine = [d for n, d in parts if me_tokens and all(tk in n.lower() for tk in me_tokens)]
         if not mine or not start <= t_end < end:

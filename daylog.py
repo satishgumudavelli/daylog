@@ -4,12 +4,12 @@
 Usage: daylog.py YYYY-MM-DD [--repos DIR ...] [--author "NAME,EMAIL,..."] [--me "Teams name"] [--full]
 Everything is read from local files. No network, no API, no Claude tokens.
 """
-import argparse, glob, io, json, os, re, shutil, sqlite3, subprocess, sys, tempfile
+import argparse, glob, io, json, os, re, subprocess, sys
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sources as S
 
-BROWSERS = ["~/.config/BraveSoftware/Brave-Browser", "~/.config/google-chrome", "~/.config/chromium"]
 EPOCH = datetime(1601, 1, 1, tzinfo=timezone.utc)
 TICKET = re.compile(r"\b([A-Z]{2,6}-\d+)\b")
 NOISE = re.compile(r"google\.com/search|media-cdn|^blob:|/key/[0-9a-f]{20,}$")
@@ -26,10 +26,13 @@ ap.add_argument("--repos", nargs="*", default=["."])
 ap.add_argument("--author", default=None, help="git author(s), comma-separated names/emails; * = everyone (default: git config user.name)")
 ap.add_argument("--me", default=None, help="your name as shown in Teams, to find your meetings (default: derived from author)")
 ap.add_argument("--no-claude", action="store_true", help="skip Claude Code sessions")
+ap.add_argument("--no-editor", action="store_true", help="skip Cursor/VS Code activity")
+ap.add_argument("--no-shell", action="store_true", help="skip terminal history")
 ap.add_argument("--no-teams", action="store_true", help="skip Teams meetings")
 ap.add_argument("--merges", action="store_true", help="also list merge commits (default: hidden)")
 ap.add_argument("--gui", action="store_true", help="tab-separated time table (used by the window)")
 ap.add_argument("--full", action="store_true", help="show every page, not deduped by path")
+ap.add_argument("--sites-json", action="store_true", help="print the day's sites as JSON (for the GUI) and exit")
 ap.add_argument("--sessions-json", action="store_true", help="print the day's Claude sessions as JSON (for the GUI) and exit")
 a = ap.parse_args()
 sys.stdout = io.StringIO()  # sections are printed in display order at the end
@@ -43,19 +46,16 @@ day = datetime.strptime(a.date, "%Y-%m-%d").astimezone()  # local midnight, loca
 start, end = day, day + timedelta(days=1)
 us = lambda d: int((d - EPOCH).total_seconds() * 1e6)
 
-# ---------------- browser history ----------------
-rows = []
-tmp = tempfile.mkdtemp()
-for b in BROWSERS:
-    for h in glob.glob(os.path.join(os.path.expanduser(b), "*", "History")):
-        cp = os.path.join(tmp, str(len(rows)) + ".db")
-        shutil.copy(h, cp)  # live DB is locked while browser runs
-        c = sqlite3.connect(cp)
-        rows += c.execute(
-            "select v.visit_time,u.title,u.url from visits v join urls u on u.id=v.url "
-            "where v.visit_time between ? and ? order by v.visit_time", (us(start), us(end))).fetchall()
-shutil.rmtree(tmp)
-rows.sort()
+# ---------------- browser history (+ downloads) ----------------
+rows, downloads = S.read_history(start, end)
+vis = [(S.wk(t), title or "", url) for t, title, url in rows]  # same visits with real datetimes
+
+def is_nonwork(url):
+    d = S.domain(url)
+    hit = lambda lst: any(d == x or d.endswith("." + x) for x in lst)
+    if hit(cfg.get("work_domains", [])):
+        return False
+    return hit(cfg.get("nonwork_domains", [])) or bool(NONWORK.search(url))
 
 # ---------------- git commits (collected now: they also anchor tasks in time) ----------------
 def git(r, *args):
@@ -179,74 +179,142 @@ for m in meets:
     if m["end"] > s0:
         merged.append((s0, m["end"], m["title"]))
 
-# ---------------- time per task: browser + Claude + meetings on ONE timeline ----------------
-# Each event owns the time until the next event (browser or Claude), capped at CAP, minus time
-# you were in a meeting (counted as the meeting). A ticket seen on a Jira/Bitbucket page is the
-# "current task" for following browser pages until a >GAP idle break. Events with no ticket are
-# given the ticket of a commit made within ANCHOR after them (Claude: only in that commit's repo).
-events = [[EPOCH + timedelta(microseconds=t), "b", (title or "", url), None, ""] for t, title, url in rows]
+# ---------------- other local sources: editor saves, terminal history, PC power state ----------------
+ed_ev = [] if a.no_editor else S.editor_events(start, end)
+sh_ev = [] if a.no_shell else S.shell_events(start, end)
+pc_on, pc_sleep = S.pc_state(start, end)
+cover = lambda t0, t1, ivs: sum((max(timedelta(), min(t1, y) - max(t0, x)) for x, y, *_ in ivs), timedelta())
+
+def trow(v, name, mxv, src="", title=""):  # one table row: tab-separated for the window, aligned text otherwise
+    n = max(1, round(20 * v / mxv)) if mxv else 1
+    if a.gui:
+        print("\t".join((fmt(v), name if len(name) <= 32 else name[:31] + "…", str(n), src, title)))
+    else:
+        print(f"{fmt(v):>7}  {name:<24} {'█' * n:<20} {src:<44} {title}")
+
+# ---------------- time per task: browser + Claude + meetings + editor + terminal on ONE timeline ----------------
+# Each event owns the time until the next event (any source), capped at CAP, minus time you were in a
+# meeting (counted as the meeting) or the PC was asleep. A ticket seen on a Jira/Bitbucket page is the
+# "current task" for following browser pages until a >GAP idle break; editor saves and terminal commands
+# join the task of the nearest earlier browser/Claude event. Events still without a ticket are given the
+# ticket of a commit made within ANCHOR after them (Claude/editor: only in that commit's repo).
+events = [[S.wk(t), "b", (title or "", url), None, ""] for t, title, url in rows]
 for s in found:
     events += [[t, "c", s["task_at"](t), None, s["proj"]] for t in s["stamps"]]
+events += [[t, "e", path, None, S.project_of(path)] for t, path, _ in ed_ev]
+events += [[t, "s", S.redact(cmd), None, ""] for t, cmd in sh_ev]
 events.sort(key=lambda e: e[0])
-names, cur, prev_b = {}, NOCTX, None
+names, cur, prev_b, carry, carry_t = {}, NOCTX, None, NOCTX, None
+NW = "Non-work / personal"
 for s in found:
     names.setdefault(s["auto"], s["title"][:55])
 for e in events:
     now, kind, p = e[0], e[1], e[2]
     if kind == "c":
         e[3] = p
-        continue
-    title, url = p
-    if prev_b and now - prev_b > GAP:
-        cur = NOCTX
-    prev_b = now
-    if NONWORK.search(url):
-        e[3] = "Non-work / personal"
-        continue
-    e[3] = cur
-    if re.search(r"atlassian\.net|bitbucket\.org", url):
-        m = TICKET.search(url) or TICKET.search(title)
-        if m:
-            e[3] = cur = m.group(1)
-            if "atlassian.net" in url or e[3] not in names:
-                names[e[3]] = re.sub(r"^\[[A-Z]+-\d+\]\s*", "", title)[:55]
+    elif kind in ("s", "e"):
+        e[3] = carry if carry_t and now - carry_t <= GAP else NOCTX
+    else:
+        title, url = p
+        if prev_b and now - prev_b > GAP:
+            cur = NOCTX
+        prev_b = now
+        if is_nonwork(url):
+            e[3] = NW
+        else:
+            e[3] = cur
+            if re.search(r"atlassian\.net|bitbucket\.org", url):
+                m = TICKET.search(url) or TICKET.search(title)
+                if m:
+                    e[3] = cur = m.group(1)
+                    if "atlassian.net" in url or e[3] not in names:
+                        names[e[3]] = re.sub(r"^\[[A-Z]+-\d+\]\s*", "", title)[:55]
+    if kind in ("b", "c") and e[3] != NW:
+        carry, carry_t = e[3], now
 anchored = 0
 for e in events:  # commit anchors
     if e[3] == NOCTX or e[3].startswith("Claude: "):
         for ct, ck, repo, _h, _s in commits:
-            if e[0] < ct <= e[0] + ANCHOR and (e[1] == "b" or norm(repo) in norm(e[4]) or norm(e[4]) in norm(repo)):
+            if e[0] < ct <= e[0] + ANCHOR and (e[1] in ("b", "s") or norm(repo) in norm(e[4]) or norm(e[4]) in norm(repo)):
                 e[3] = ck
                 anchored += 1
                 break
 
-def in_meeting(t0, t1):
-    return sum((max(timedelta(), min(t1, me_) - max(t0, ms_)) for ms_, me_, _ in merged), timedelta())
+def on_end(t):
+    return next((y for x, y in pc_on if x <= t < y), None)
 
-spent = {}
-add = lambda task, kind, d: spent.setdefault(task, {"b": timedelta(), "c": timedelta(), "m": timedelta()}).__setitem__(kind, spent[task][kind] + d)
+spent, site_t, site_n, site_gt, group_t, group_n = {}, {}, {}, {}, {}, {}
+add = lambda task, kind, d: spent.setdefault(task, {k: timedelta() for k in "bcmse"}).__setitem__(kind, spent[task][kind] + d)
 for i, (now, kind, _p, task, _pr) in enumerate(events):
     nxt = events[i + 1][0] if i + 1 < len(events) else now
     seg = min(nxt - now, CAP)
-    add(task, kind, max(timedelta(), seg - in_meeting(now, now + seg)))
+    lim = on_end(now)
+    if lim:
+        seg = min(seg, max(timedelta(), lim - now))  # nothing counts after the PC shut down
+    d = max(timedelta(), seg - cover(now, now + seg, merged) - cover(now, now + seg, pc_sleep))
+    add(task, kind, d)
+    if kind == "b":
+        dom = S.domain(_p[1])
+        site_t[dom] = site_t.get(dom, timedelta()) + d
+        site_n[dom] = site_n.get(dom, 0) + 1
+        g = NW if is_nonwork(_p[1]) else S.group(_p[1])
+        site_gt[(dom, g)] = site_gt.get((dom, g), timedelta()) + d
+        group_t[g] = group_t.get(g, timedelta()) + d
+        group_n[g] = group_n.get(g, 0) + 1
 for ms_, me_, title in merged:
     k = TICKET.search(title)
     add(k.group(1) if k else f"Meeting: {title[:40]}" if title != "Teams call" else f"Meeting: unnamed call {ms_:%H:%M}", "m", me_ - ms_)
+
+if a.sites_json:
+    sys.stdout = sys.__stdout__
+    print(json.dumps([{"domain": d, "minutes": round(t.total_seconds() / 60, 1), "visits": site_n[d],
+                       "nonwork": is_nonwork("https://" + d + "/"), "default_nonwork": bool(NONWORK.search(d))}
+                      for d, t in sorted(site_t.items(), key=lambda kv: -kv[1]) if t >= timedelta(seconds=30)]))
+    sys.exit(0)
+
 tot = sum((sum(s.values(), timedelta()) for s in spent.values()), timedelta())
-print(f"=== TIME BY TASK (browser + Claude + meetings, estimated) - total {fmt(tot)} ===")
+print(f"=== TIME BY TASK (browser, Claude, meetings, editor, terminal; estimated) - total {fmt(tot)} ===")
 mx = max((sum(s.values(), timedelta()) for s in spent.values()), default=timedelta(1))
+LABEL = (("web", "b"), ("claude", "c"), ("meeting", "m"), ("editor", "e"), ("shell", "s"))
 for k, s in sorted(spent.items(), key=lambda kv: -sum(kv[1].values(), timedelta())):
     v = sum(s.values(), timedelta())
     if v < timedelta(minutes=1):
         continue
-    bar = "█" * max(1, round(20 * v / mx))
-    src = " + ".join(f"{n} {fmt(s[x])}" for n, x in (("web", "b"), ("claude", "c"), ("meeting", "m")) if s[x] >= timedelta(minutes=1))
+    src = " + ".join(f"{n} {fmt(s[x])}" for n, x in LABEL if s[x] >= timedelta(minutes=1))
     if ncommits.get(k):
         src += f" · {ncommits[k]} commit{'s' if ncommits[k] > 1 else ''}"
-    if a.gui:
-        print("\t".join((fmt(v), (k if len(k) <= 32 else k[:31] + "…"), str(len(bar)), src, names.get(k, ""))))
-    else:
-        print(f"{fmt(v):>7}  {k:<24} {bar:<20} {src:<44} {names.get(k, '')}")
-print("(Meetings come from Teams call records. Events with no ticket take the ticket of a nearby commit when one exists. Offline work is not counted.)\n")
+    trow(v, k, mx, src, names.get(k, ""))
+print("(Events with no ticket take the ticket of a nearby commit when one exists. Time after shutdown, asleep or in a meeting is not double counted. Offline work is not counted.)\n")
+
+# ---------------- PC activity ----------------
+print("=== PC ACTIVITY (boot and sleep from system logs) ===")
+if not pc_on:
+    print("(no boot information found)")
+else:
+    for x, y in pc_on:
+        print(f"On      {x:%H:%M} -> {y:%H:%M}  ({fmt(y - x)})")
+    for x, y in pc_sleep:
+        print(f"Asleep  {x:%H:%M} -> {y:%H:%M}  ({fmt(y - x)})")
+    pts = sorted([e[0] for e in events] + [t for ms_, me_, _ in merged for t in (ms_, me_)])
+    idle = []
+    for x, y in zip(pts, pts[1:]):
+        if y - x > GAP:
+            idle.append((x, y))
+    for x, y in pc_on:  # before the first / after the last activity while the PC was on
+        ins = [p for p in pts if x <= p <= y]
+        if ins and ins[0] - x > GAP: idle.append((x, ins[0]))
+        if ins and y - ins[-1] > GAP: idle.append((ins[-1], y))
+        if not ins and y - x > GAP: idle.append((x, y))
+    idle_t = timedelta()
+    for x, y in sorted(idle):
+        dur = cover(x, y, pc_on) - cover(x, y, pc_sleep)
+        if dur > GAP:
+            idle_t += dur
+            print(f"Quiet   {x:%H:%M} -> {y:%H:%M}  ({fmt(dur)} with no browser, Claude, editor, terminal or meeting activity)")
+    on_t, sl_t = sum((y - x for x, y in pc_on), timedelta()), cover(start, end, pc_sleep)
+    print(f"Summary: on {fmt(on_t)}, asleep {fmt(sl_t)}, quiet {fmt(idle_t)}  ->  about {fmt(max(timedelta(), on_t - sl_t - idle_t))} actively at the PC")
+    print("(Ubuntu does not log screen lock, so locked time shows up as quiet.)")
+print()
 
 # ---------------- meetings section ----------------
 if not a.no_teams and meets:
@@ -254,6 +322,87 @@ if not a.no_teams and meets:
     for m in meets:
         print(f"{m['start']:%H:%M}-{m['end']:%H:%M}  {fmt(m['end'] - m['start']):>7}  {m['title'][:60]}  ({m['people']} people)")
     print()
+
+if not a.no_teams and not meets:
+    print("=== MEETINGS (from Teams for Linux data) ===")
+    print("None found. A meeting appears only after it has ended and Teams has saved the call record,")
+    print("and only if your name is in its participant list (name matched from the Author field or --me).\n")
+
+# ---------------- editor activity ----------------
+print("=== EDITOR ACTIVITY (Cursor / VS Code saved revisions) ===")
+byp = {}
+for t, path, _ed in ed_ev:
+    byp.setdefault(S.project_of(path), []).append((t, path))
+for proj, lst in sorted(byp.items(), key=lambda kv: -len(kv[1])):
+    files = {}
+    for _t, pth in lst:
+        files[os.path.basename(pth)] = files.get(os.path.basename(pth), 0) + 1
+    top = ", ".join(f"{n} x{c}" for n, c in sorted(files.items(), key=lambda kv: -kv[1])[:5])
+    print(f"[{proj}]  {len(lst)} saves in {len(files)} files, {lst[0][0]:%H:%M}-{lst[-1][0]:%H:%M}")
+    print(f"      {top}")
+if not byp:
+    print("(none)")
+
+# ---------------- terminal activity ----------------
+print("\n=== TERMINAL ACTIVITY (shell history; secrets masked) ===")
+if not sh_ev:
+    print("(none: no timestamped history for that day. zsh needs EXTENDED_HISTORY; bash needs HISTTIMEFORMAT)")
+else:
+    print(f"{len(sh_ev)} commands, {sh_ev[0][0]:%H:%M}-{sh_ev[-1][0]:%H:%M}")
+    cnt = {}
+    for _t, c in sh_ev:
+        if not S.TRIVIAL.match(c):
+            cnt[S.tool_key(c)] = cnt.get(S.tool_key(c), 0) + 1
+    print("Tools: " + ", ".join(f"{k} x{v}" for k, v in sorted(cnt.items(), key=lambda kv: -kv[1])[:12]))
+    shown, lastc = [], None
+    for t, c in sh_ev:
+        if S.NOTABLE.match(c) and not S.TRIVIAL.match(c) and c != lastc:
+            shown.append((t, S.redact(c)))
+        lastc = c
+    for t, c in shown[:20]:
+        print(f"      {t:%H:%M}  {c[:110]}")
+    if len(shown) > 20:
+        print(f"      ... +{len(shown) - 20} more")
+
+# ---------------- sites ----------------
+print("\n=== SITES (browser time by group and by site) ===")
+if not site_t:
+    print("(none)")
+else:
+    mg = max(group_t.values(), default=timedelta(1))
+    print("By group:")
+    for g, t in sorted(group_t.items(), key=lambda kv: -kv[1]):
+        if t >= timedelta(minutes=1):
+            trow(t, g, mg, f"{group_n[g]} visits")
+    print("Top sites:")
+    top = sorted(site_t.items(), key=lambda kv: -kv[1])[:12]
+    for dom, t in top:
+        trow(t, dom, top[0][1], f"{site_n[dom]} visits", max((gt, g) for (dm, g), gt in site_gt.items() if dm == dom)[1])
+
+# ---------------- activity highlights ----------------
+print("\n=== ACTIVITY HIGHLIGHTS (what the pages say you did) ===")
+hl = S.highlights(vis)
+for label in [l for l, _ in S.PAGE_TYPES if l in hl]:
+    items = hl[label]
+    print(f"{label} ({len(items)})  {items[0][0]:%H:%M}-{items[-1][0]:%H:%M}")
+    for t, title, _k in items[:4]:
+        print(f"      {t:%H:%M}  {title[:95]}")
+    if len(items) > 4:
+        print(f"      ... +{len(items) - 4} more")
+if not hl:
+    print("(none)")
+
+# ---------------- searches and downloads ----------------
+print("\n=== SEARCHES & DOWNLOADS ===")
+sr = S.searches(vis)
+print(f"Searches ({len(sr)}):")
+for t, q in sr[:25]:
+    print(f"      {t:%H:%M}  {q[:100]}")
+if len(sr) > 25:
+    print(f"      ... +{len(sr) - 25} more")
+print(f"Downloads ({len(downloads)}):")
+for t, path, size, frm in downloads[:25]:
+    print(f"      {t:%H:%M}  {os.path.basename(path)[:70]}  ({size / 1048576:.1f} MB)  {S.domain(frm) if frm else ''}")
 
 # ---------------- git section ----------------
 print(f"=== GIT COMMITS (author: {'everyone' if everyone else ', '.join(authors)}) ===")
@@ -296,6 +445,6 @@ if not a.no_claude:
 # ---------------- print sections in display order ----------------
 text, sys.stdout = sys.stdout.getvalue(), sys.__stdout__
 parts = re.split(r"(?m)^(?==== )", text)
-ORDER = ["TIME BY TASK", "GIT COMMITS", "MEETINGS", "TICKETS", "CLAUDE", "BROWSER"]
+ORDER = ["TIME BY TASK", "GIT COMMITS", "MEETINGS", "PC ACTIVITY", "EDITOR", "TERMINAL", "SITES", "ACTIVITY HIGHLIGHTS", "SEARCHES", "TICKETS", "CLAUDE", "BROWSER"]
 rank = lambda p: next((i for i, k in enumerate(ORDER) if p.startswith("=== " + k)), 9)
 print("\n".join(p.rstrip("\n") + "\n" for p in sorted((p for p in parts if p.strip()), key=rank)))

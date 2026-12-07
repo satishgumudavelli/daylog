@@ -7,7 +7,7 @@ P=build/daylog_${V}_all
 rm -rf build && mkdir -p $P/DEBIAN $P/usr/lib/daylog $P/usr/bin $P/usr/share/applications \
   $P/usr/share/icons/hicolor/256x256/apps $P/usr/share/icons/hicolor/scalable/apps
 install -m755 daylog.py daylog_gui.py $P/usr/lib/daylog/
-install -m644 teams_calendar.py $P/usr/lib/daylog/
+install -m644 teams_calendar.py sources.py $P/usr/lib/daylog/
 install -m644 daylog.png $P/usr/share/icons/hicolor/256x256/apps/daylog.png
 install -m644 daylog.svg $P/usr/share/icons/hicolor/scalable/apps/daylog.svg
 install -m644 packaging/daylog.desktop $P/usr/share/applications/daylog.desktop

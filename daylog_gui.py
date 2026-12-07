@@ -19,14 +19,14 @@ def save_cfg(*_):
     cfg["author"] = author.get()
     json.dump(cfg, open(CFG, "w"), indent=1)
 
-root = tk.Tk()
+root = tk.Tk(className="Daylog")  # WM_CLASS must match StartupWMClass in daylog.desktop so the dock can pin it
 root.title("Day Log")
 for p in (os.path.join(HERE, "daylog.png"), "/usr/share/icons/hicolor/256x256/apps/daylog.png",
           os.path.expanduser("~/.local/share/icons/daylog.png")):
     if os.path.exists(p):
         root.iconphoto(True, tk.PhotoImage(file=p))
         break
-root.geometry("1150x750")
+root.geometry("1320x780")
 
 # ---- date picker (stdlib popup calendar) ----
 d = tk.StringVar(value=date.today().isoformat())
@@ -68,17 +68,17 @@ def pick_date():
     tk.Button(head, text=">", command=lambda: shift(1)).pack(side="right")
     draw()
 
-top = tk.Frame(root); top.pack(fill="x", padx=8, pady=6)
+top = tk.Frame(root); top.pack(fill="x", padx=8, pady=(6, 0))
+top2 = tk.Frame(root); top2.pack(fill="x", padx=8, pady=4)
 tk.Label(top, text="Date").pack(side="left")
 tk.Entry(top, textvariable=d, width=11).pack(side="left", padx=4)
 tk.Button(top, text="📅", command=pick_date).pack(side="left")
 full = tk.BooleanVar()
 tk.Checkbutton(top, text="Full URLs", variable=full).pack(side="left", padx=10)
-tk.Label(top, text="Author(s)").pack(side="left")
+tk.Label(top, text="Author(s) (comma-separated, * = all)").pack(side="left")
 author = tk.StringVar(value=cfg.get("author", ""))
 ae = tk.Entry(top, textvariable=author, width=28); ae.pack(side="left", padx=4)
 ae.bind("<FocusOut>", save_cfg)
-tk.Label(top, text="names/emails, comma-separated; * = all", fg="#666").pack(side="left")
 tk.Button(top, text="Run", command=lambda: run(), bg="#2b5797", fg="white").pack(side="left", padx=4)
 
 # ---- repo multi-select ----
@@ -190,14 +190,58 @@ def reassign():
     tk.Button(bot, text="Cancel", command=win.destroy).pack(side="right")
     tk.Button(bot, text="Save and re-run", command=ok, bg="#2b5797", fg="white").pack(side="right", padx=4)
 
-tk.Button(top, text="Reassign sessions...", command=reassign).pack(side="left", padx=4)
+tk.Button(top2, text="Reassign sessions...", command=reassign).pack(side="left", padx=4)
+
+# ---- mark sites as work / non-work ----
+def sites():
+    cmd = [sys.executable, os.path.join(HERE, "daylog.py"), d.get(), "--sites-json"]
+    try:
+        rows = json.loads(subprocess.run(cmd, capture_output=True, text=True).stdout or "[]")
+    except ValueError:
+        rows = []
+    win = tk.Toplevel(root); win.title(f"Work / non-work sites - {d.get()}"); win.geometry("640x560"); win.transient(root); win.grab_set()
+    tk.Label(win, justify="left", fg="#444", text="Tick a site to count it as NON-WORK (excluded from task time). Untick to count it as work.\n"
+             "Saved in ~/.config/daylog.json and applied to every day. Then press Run again.").pack(anchor="w", padx=8, pady=6)
+    holder = tk.Frame(win); holder.pack(fill="both", expand=True, padx=8)
+    cv = tk.Canvas(holder, highlightthickness=0); sb = tk.Scrollbar(holder, command=cv.yview); cv.configure(yscrollcommand=sb.set)
+    sb.pack(side="right", fill="y"); cv.pack(side="left", fill="both", expand=True)
+    inner = tk.Frame(cv); cv.create_window((0, 0), window=inner, anchor="nw")
+    inner.bind("<Configure>", lambda e: cv.configure(scrollregion=cv.bbox("all")))
+    vars_ = {}
+    for r, s in enumerate(rows):
+        vars_[s["domain"]] = v = tk.BooleanVar(value=s["nonwork"])
+        tk.Checkbutton(inner, variable=v).grid(row=r, column=0)
+        tk.Label(inner, text=f"{s['minutes']:.0f} min", width=8, anchor="e").grid(row=r, column=1)
+        tk.Label(inner, text=f"{s['visits']} visits", width=10, anchor="e", fg="#666").grid(row=r, column=2)
+        tk.Label(inner, text=s["domain"], anchor="w").grid(row=r, column=3, sticky="w", padx=8)
+    if not rows:
+        tk.Label(inner, text="No browser activity that day.").grid(row=0, column=0, padx=8, pady=8)
+    default = {s["domain"]: s["default_nonwork"] for s in rows}
+
+    def ok():
+        nw, wk = set(cfg.get("nonwork_domains", [])), set(cfg.get("work_domains", []))
+        for dom, v in vars_.items():
+            nw.discard(dom); wk.discard(dom)
+            if v.get() and not default[dom]:
+                nw.add(dom)
+            elif not v.get() and default[dom]:
+                wk.add(dom)
+        cfg["nonwork_domains"], cfg["work_domains"] = sorted(nw), sorted(wk)
+        save_cfg(); win.destroy(); run()
+
+    bot = tk.Frame(win); bot.pack(fill="x", padx=8, pady=8)
+    tk.Button(bot, text="Cancel", command=win.destroy).pack(side="right")
+    tk.Button(bot, text="Save and re-run", command=ok, bg="#2b5797", fg="white").pack(side="right", padx=4)
+
+tk.Button(top2, text="Work/non-work sites...", command=sites).pack(side="left", padx=4)
 
 # ---- report ----
 import tkinter.font as tkfont
 MONO = next((f for f in ("DejaVu Sans Mono", "Liberation Mono", "Ubuntu Mono", "Noto Sans Mono", "Courier New") if f in tkfont.families()), "monospace")
-out = scrolledtext.ScrolledText(root, font=(MONO, 10), wrap="none", tabs=("78", "370", "540", "880"), tabstyle="tabular")
+out = scrolledtext.ScrolledText(root, font=(MONO, 10), wrap="none", tabs=("78", "370", "540", "990"), tabstyle="tabular")
 out.pack(fill="both", expand=True, padx=8, pady=8)
 out.tag_config("h", font=("sans", 13, "bold"), foreground="white", background="#2b5797", spacing1=10, spacing3=4)
+out.tag_config("bold", font=(MONO, 10, "bold"))
 out.tag_config("bar", background="#2b5797")
 out.tag_config("dur", font=(MONO, 10, "bold"))
 out.tag_config("gap", foreground="#b36b00", font=("monospace", 10, "italic"))
@@ -233,7 +277,8 @@ def run(*_):
                 out.insert("end", dur, bt + ("dur",)); out.insert("end", "\t" + task + "\t", bt)
                 out.insert("end", " " * int(nbar or 0), bt + ("bar",)); out.insert("end", "\t" + src + "\t" + title + "\n", bt)
                 continue
-            tag = "gap" if "---- gap" in line else "repo" if line.startswith("[") and line.endswith("]") else ""
+            bold = (head.startswith("=== GIT") and re.match(r"\d\d:\d\d ", line)) or (head.startswith("=== CLAUDE") and re.match(r"\d\d:\d\d-\d\d:\d\d ", line))
+            tag = "bold" if bold else "gap" if "---- gap" in line else "repo" if line.startswith("[") and line.endswith("]") else ""
             out.insert("end", line + "\n", (f"b{i}", tag) if tag else (f"b{i}",))
     out.nsecs = len(secs)
 
@@ -247,8 +292,8 @@ def all_secs(hide):
     for i in range(getattr(out, "nsecs", 0)):
         toggle(i, hide)
 
-tk.Button(top, text="Expand all", command=lambda: all_secs(False)).pack(side="right", padx=2)
-tk.Button(top, text="Collapse all", command=lambda: all_secs(True)).pack(side="right")
+tk.Button(top2, text="Expand all", command=lambda: all_secs(False)).pack(side="right", padx=2)
+tk.Button(top2, text="Collapse all", command=lambda: all_secs(True)).pack(side="right")
 
 root.bind("<Return>", run)
 root.mainloop()
