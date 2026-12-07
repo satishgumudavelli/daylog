@@ -1,0 +1,23 @@
+daylog.py
+  s_148c016d439b5a::t_75de3bcde022e3 1-159
+daylog.svg
+  s_148c016d439b5a::t_a73b17a944e569 1-14
+daylog_gui.py
+  s_148c016d439b5a::t_a6a808c1385fb8 1-173
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "789d35f15c405eebaa0a78a9cd07bdec1a0f4d2f",
+  "prompts": {},
+  "sessions": {
+    "s_148c016d439b5a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "s_148c016d439b5a",
+        "model": "unknown"
+      },
+      "human_author": "satish.gumudavelli <satish.gumudavelli@kitchen365.com>"
+    }
+  }
+}
