@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tk front-end for daylog.py (must sit in the same folder).
 Repo list + selection persist in ~/.config/daylog.json."""
-import calendar, glob, json, os, subprocess, sys, tkinter as tk
+import calendar, glob, json, os, re, subprocess, sys, tkinter as tk
 from datetime import date, datetime
 from tkinter import filedialog, scrolledtext
 
@@ -78,7 +78,7 @@ tk.Label(top, text="Author(s)").pack(side="left")
 author = tk.StringVar(value=cfg.get("author", ""))
 ae = tk.Entry(top, textvariable=author, width=28); ae.pack(side="left", padx=4)
 ae.bind("<FocusOut>", save_cfg)
-tk.Label(top, text="comma-separated names/emails; * = all; blank = git user.name", fg="#666").pack(side="left")
+tk.Label(top, text="names/emails, comma-separated; * = all", fg="#666").pack(side="left")
 tk.Button(top, text="Run", command=lambda: run(), bg="#2b5797", fg="white").pack(side="left", padx=4)
 
 # ---- repo multi-select ----
@@ -156,16 +156,56 @@ bf = tk.Frame(rf); bf.pack(side="right", padx=4)
 for t, f in (("Select all", select_all), ("Clear selection", clear_sel), ("+ Folders...", choose_folders), ("Scan base folder", scan), ("Remove selected", remove)):
     tk.Button(bf, text=t, command=f).pack(fill="x", pady=1)
 
+# ---- reassign Claude sessions to tasks ----
+def reassign():
+    cmd = [sys.executable, os.path.join(HERE, "daylog.py"), d.get(), "--sessions-json"]
+    try:
+        sessions = json.loads(subprocess.run(cmd, capture_output=True, text=True).stdout or "[]")
+    except ValueError:
+        sessions = []
+    win = tk.Toplevel(root); win.title(f"Reassign Claude sessions - {d.get()}"); win.geometry("1000x560"); win.transient(root); win.grab_set()
+    tk.Label(win, justify="left", fg="#444", text='Task for each session: "AD-32", or split by time: "09:20 AD-32, 14:00 PRIM-5841" '
+             "(a task applies from its time until the next one).\nLeave blank to use the automatic task. Then press Run again.").pack(anchor="w", padx=8, pady=6)
+    holder = tk.Frame(win); holder.pack(fill="both", expand=True, padx=8)
+    cv = tk.Canvas(holder, highlightthickness=0); sb = tk.Scrollbar(holder, command=cv.yview); cv.configure(yscrollcommand=sb.set)
+    sb.pack(side="right", fill="y"); cv.pack(side="left", fill="both", expand=True)
+    inner = tk.Frame(cv); cv.create_window((0, 0), window=inner, anchor="nw")
+    inner.bind("<Configure>", lambda e: cv.configure(scrollregion=cv.bbox("all")))
+    vars_ = {}
+    for r, s in enumerate(sessions):
+        tk.Label(inner, text=f"{s['first']}-{s['last']}", font=("monospace", 10)).grid(row=r, column=0, sticky="w", padx=4, pady=2)
+        tk.Label(inner, text=f"[{s['proj']}{' @ ' + s['branch'] if s.get('branch') else ''}] {s['title'][:48]}", anchor="w", width=62).grid(row=r, column=1, sticky="w")
+        tk.Label(inner, text="auto: " + s["auto"], fg="#2b5797", width=24, anchor="w").grid(row=r, column=2)
+        vars_[s["id"]] = v = tk.StringVar(value=s["override"])
+        tk.Entry(inner, textvariable=v, width=30).grid(row=r, column=3, padx=4)
+    if not sessions:
+        tk.Label(inner, text="No Claude sessions that day.").grid(row=0, column=0, padx=8, pady=8)
+
+    def ok():
+        ov = {k: v.get().strip() for k, v in vars_.items() if v.get().strip()}
+        cfg["overrides"] = {**{k: x for k, x in cfg.get("overrides", {}).items() if k not in vars_}, **ov}
+        save_cfg(); win.destroy(); run()
+
+    bot = tk.Frame(win); bot.pack(fill="x", padx=8, pady=8)
+    tk.Button(bot, text="Cancel", command=win.destroy).pack(side="right")
+    tk.Button(bot, text="Save and re-run", command=ok, bg="#2b5797", fg="white").pack(side="right", padx=4)
+
+tk.Button(top, text="Reassign sessions...", command=reassign).pack(side="left", padx=4)
+
 # ---- report ----
-out = scrolledtext.ScrolledText(root, font=("monospace", 10), wrap="none")
+import tkinter.font as tkfont
+MONO = next((f for f in ("DejaVu Sans Mono", "Liberation Mono", "Ubuntu Mono", "Noto Sans Mono", "Courier New") if f in tkfont.families()), "monospace")
+out = scrolledtext.ScrolledText(root, font=(MONO, 10), wrap="none", tabs=("78", "370", "540", "880"), tabstyle="tabular")
 out.pack(fill="both", expand=True, padx=8, pady=8)
 out.tag_config("h", font=("sans", 13, "bold"), foreground="white", background="#2b5797", spacing1=10, spacing3=4)
+out.tag_config("bar", background="#2b5797")
+out.tag_config("dur", font=(MONO, 10, "bold"))
 out.tag_config("gap", foreground="#b36b00", font=("monospace", 10, "italic"))
 out.tag_config("repo", foreground="#2b5797", font=("monospace", 10, "bold"))
 
 def run(*_):
     repos = [lb.get(i) for i in lb.curselection()]
-    cmd = [sys.executable, os.path.join(HERE, "daylog.py"), d.get(), "--repos", *repos]
+    cmd = [sys.executable, os.path.join(HERE, "daylog.py"), d.get(), "--gui", "--repos", *repos]
     if full.get():
         cmd.append("--full")
     if author.get().strip():
@@ -175,9 +215,40 @@ def run(*_):
     out.insert("end", "Running...\n"); out.update()
     r = subprocess.run(cmd, capture_output=True, text=True)
     out.delete("1.0", "end")
-    for line in (r.stdout + r.stderr).splitlines():
-        tag = "h" if line.startswith("===") else "gap" if "---- gap" in line else "repo" if line.startswith("[/") else ""
-        out.insert("end", line.strip("= ") + "\n" if tag == "h" else line + "\n", tag)
+    text = r.stdout + r.stderr
+    secs = [x for x in re.split(r"(?m)^(?==== )", text) if x.strip()]
+    for i, sec in enumerate(secs):
+        head, _, body = sec.partition("\n")
+        # time + git open; tickets, claude, browser collapsed (click a header to toggle)
+        opened = head.startswith(("=== TIME", "=== GIT", "=== MEETINGS")) or not head.startswith("===")
+        out.tag_config(f"b{i}", elide=not opened)
+        out.insert("end", ("▼ " if opened else "▶ ") + head.strip("= ") + "\n", ("h", f"h{i}"))
+        out.tag_bind(f"h{i}", "<Button-1>", lambda e, i=i: toggle(i))
+        out.tag_bind(f"h{i}", "<Enter>", lambda e: out.config(cursor="hand2"))
+        out.tag_bind(f"h{i}", "<Leave>", lambda e: out.config(cursor=""))
+        for line in body.splitlines():
+            if "\t" in line:  # time-by-task row: duration | task | bar | sources | title
+                dur, task, nbar, src, title = (line.split("\t") + [""] * 5)[:5]
+                bt = (f"b{i}",)
+                out.insert("end", dur, bt + ("dur",)); out.insert("end", "\t" + task + "\t", bt)
+                out.insert("end", " " * int(nbar or 0), bt + ("bar",)); out.insert("end", "\t" + src + "\t" + title + "\n", bt)
+                continue
+            tag = "gap" if "---- gap" in line else "repo" if line.startswith("[") and line.endswith("]") else ""
+            out.insert("end", line + "\n", (f"b{i}", tag) if tag else (f"b{i}",))
+    out.nsecs = len(secs)
+
+def toggle(i, state=None):
+    hide = (not out.tag_cget(f"b{i}", "elide") in ("1", 1, True)) if state is None else state
+    out.tag_config(f"b{i}", elide=hide)
+    s = out.tag_ranges(f"h{i}")[0]
+    out.delete(s, f"{s}+1c"); out.insert(s, "▶" if hide else "▼", ("h", f"h{i}"))
+
+def all_secs(hide):
+    for i in range(getattr(out, "nsecs", 0)):
+        toggle(i, hide)
+
+tk.Button(top, text="Expand all", command=lambda: all_secs(False)).pack(side="right", padx=2)
+tk.Button(top, text="Collapse all", command=lambda: all_secs(True)).pack(side="right")
 
 root.bind("<Return>", run)
 root.mainloop()

@@ -2,7 +2,8 @@
 
 Shows what you worked on for a chosen date, in one window:
 
-- **Time by task**: estimated minutes per ticket (e.g. `PRIM-1234`), merged from browser activity and Claude Code sessions, with a web / claude split.
+- **Time by task**: estimated minutes per ticket (e.g. `PRIM-1234`), merged from browser activity, Claude Code sessions and Teams meetings, with a web / claude / meeting split and the number of commits.
+- **Meetings**: calls and meetings you were in, read from the Teams for Linux profile.
 - **Browser timeline**: pages visited, de-duplicated, with idle gaps marked.
 - **Tickets touched**: Jira keys found on Jira / Bitbucket pages.
 - **Claude Code sessions**: sessions for that day with title, active time and your first prompts.
@@ -44,10 +45,19 @@ Options: `--full` (every URL, not de-duplicated), `--no-claude` (skip Claude ses
 |---|---|
 | Browser | Brave, Chrome, Chromium `History` files under `~/.config` (copied first; the live file is locked) |
 | Claude Code | `~/.claude/projects/*/*.jsonl` |
+| Teams meetings | `~/.config/teams-for-linux/Partitions/*/IndexedDB` (read-only; finished calls only) |
 | Git | `git log --all` in the selected repos, filtered by `git config user.name` |
+
+## Reassigning Claude sessions
+
+**Reassign sessions...** lists the day's Claude sessions with the task chosen automatically. Type `AD-32`, or split a session by time: `09:20 AD-32, 14:00 PRIM-5841`. Saved in `~/.config/daylog.json`; press Save and re-run. By default a session follows the latest ticket key you typed in it.
 
 ## How time is estimated
 
 Browser visits and Claude messages go on one timeline. Each event owns the time until the next event, capped at 10 minutes, so time spent in both at once is counted once. A ticket seen on a Jira/Bitbucket page becomes the current task for following pages until a 45-minute idle break. Claude sessions map to the first ticket key in their title or prompts, otherwise to `Claude: <project>`. YouTube, LinkedIn and similar sites are counted as non-work (see `NONWORK` in `daylog.py`).
+
+**Meetings** are read from the finished-call records Teams keeps (end time plus how many seconds each person was in the call). Your name is matched from the Author field (or `--me "First Last"`). Time in a meeting counts as the meeting, not as browsing. Unnamed calls show as `Meeting: unnamed call HH:MM`. Only finished calls appear, and Teams can change its storage format; if reading fails the report still works without meetings (`--no-teams` skips it).
+
+**Commit anchors:** an event with no ticket is given the ticket of a commit you made within 90 minutes after it (Claude events only if the commit is in that session's repo; select the repo in the list).
 
 These are estimates. Meetings, calls and offline work are in neither source, so they show up as gaps. A long multi-topic Claude session is credited to one task.
