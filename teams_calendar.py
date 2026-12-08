@@ -65,7 +65,7 @@ def all_values(d):
 
 # ---------------- Teams meetings from the Teams for Linux profile (read-only) ----------------
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 ROOT = os.path.expanduser("~/.config/teams-for-linux/Partitions")
 
@@ -122,6 +122,12 @@ def _scan(path, ended, topics, calls=None, names=None):
                 ended[c.group(1).decode() + "|" + i.group(1).decode()] = [(a.decode("utf8", "ignore"), int(b)) for a, b in parts]
 
 
+def _iso(z):
+    """'2026-12-08T05:08:10.15241Z' -> aware local datetime (works on Python < 3.11, odd fraction lengths)."""
+    d, _, frac = z.rstrip("Z").partition(".")
+    return datetime.strptime(d + "." + (frac + "000000")[:6], "%Y-%m-%dT%H:%M:%S.%f").replace(tzinfo=timezone.utc).astimezone()
+
+
 def meetings(start, end, me_tokens):
     """Meetings/calls you were in that ENDED between start and end (aware datetimes).
     Source: Teams' IndexedDB. Each finished call leaves an 'Event/Call' chat record with the
@@ -167,8 +173,7 @@ def meetings(start, end, me_tokens):
     for c in calls.values():
         if c["state"] != "Accepted":
             continue
-        s0 = datetime.fromisoformat(c["start"][:26].rstrip("Z") + "+00:00").astimezone()
-        e0 = datetime.fromisoformat(c["end"][:26].rstrip("Z") + "+00:00").astimezone()
+        s0, e0 = _iso(c["start"]), _iso(c["end"])
         if not start <= e0 < end or e0 <= s0 or any(m["start"] < e0 and s0 < m["end"] for m in out):
             continue
         other = names.get(c["to"] if c["dir"] == "Outgoing" else c["from"])
