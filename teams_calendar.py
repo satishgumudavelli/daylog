@@ -73,9 +73,40 @@ ROOT = os.path.expanduser("~/.config/teams-for-linux/Partitions")
 CACHE = os.path.expanduser("~/.cache/daylog/teams.json")
 
 
-def _scan(path, ended, topics):
+def _str(v, key, frm=0):
+    """Value of the V8-serialized string field `key` found after offset frm -> (text, end offset)."""
+    m = re.compile(rb'"?' + key + rb'"').search(v, frm)
+    if not m or m.end() >= len(v):
+        return "", frm
+    n = v[m.end()]
+    return v[m.end() + 1:m.end() + 1 + n].decode("utf8", "ignore"), m.end() + 1 + n
+
+
+def _scan_call(v, calls, names):
+    """Call-history record (1:1 and group calls, incl. ones that are not meetings)."""
+    ts = [re.search(k + rb'"[^\d]{0,3}(\d{4}-\d\d-\d\dT[\d:.]+Z)', v) for k in (b"connectTime", b"endTime")]
+    cid, _ = _str(v, rb"callId")
+    if not cid or not all(ts):
+        return
+    o = v.find(b"originatorParticipant")
+    oid = re.search(rb"(8:orgid:[0-9a-f-]{36})", v[o:o + 200]) if o >= 0 else None
+    oname, p = _str(v, rb"displayName", o)
+    tgt = v.find(b"targetParticipant", p)
+    tid = re.search(rb"(8:orgid:[0-9a-f-]{36})", v[tgt:tgt + 200]) if tgt >= 0 else None
+    tname, _ = _str(v, rb"displayName", tgt)
+    for i, n in ((oid, oname), (tid, tname)):
+        if i and n:
+            names[i.group(1).decode()] = n
+    calls[cid] = {"start": ts[0].group(1).decode(), "end": ts[1].group(1).decode(),
+                  "dir": _str(v, rb"callDirection")[0], "type": _str(v, rb"callType")[0], "state": _str(v, rb"callState")[0],
+                  "from": oid.group(1).decode() if oid else "", "to": tid.group(1).decode() if tid else ""}
+
+
+def _scan(path, ended, topics, calls=None, names=None):
     it = table_values(path) if path.endswith(".ldb") else log_values(path)
     for _k, v in it:
+        if calls is not None and b"callHistoryBucket" in v:
+            _scan_call(v, calls, names)
         if b"topic" in v:
             for m in re.finditer(rb'\x05topic"(.)', v):
                 n = m.group(1)[0]
@@ -100,7 +131,10 @@ def meetings(start, end, me_tokens):
         cache = json.load(open(CACHE))
     except (OSError, ValueError):
         cache = {}
+    if cache.get("v") != 2:  # v2 adds call history; rescan everything once
+        cache = {}
     done, ended, topics = cache.get("files", {}), cache.get("ended", {}), cache.get("topics", {})
+    calls, names = cache.get("calls", {}), cache.get("names", {})
     dirs = glob.glob(ROOT + "/*/IndexedDB/*.leveldb") + glob.glob(ROOT + "/*/WebStorage/*/IndexedDB/*.leveldb")
     changed = False
     for d in dirs:
@@ -109,7 +143,7 @@ def meetings(start, end, me_tokens):
             if done.get(f) == mt:
                 continue
             try:
-                _scan(f, ended, topics)
+                _scan(f, ended, topics, calls, names)
             except Exception:
                 continue
             done[f] = mt
@@ -117,7 +151,7 @@ def meetings(start, end, me_tokens):
     if changed:
         try:
             os.makedirs(os.path.dirname(CACHE), exist_ok=True)
-            json.dump({"files": done, "ended": ended, "topics": topics}, open(CACHE, "w"))
+            json.dump({"v": 2, "files": done, "ended": ended, "topics": topics, "calls": calls, "names": names}, open(CACHE, "w"))
         except OSError:
             pass
     out = []
@@ -129,4 +163,16 @@ def meetings(start, end, me_tokens):
             continue
         out.append({"start": t_end - timedelta(seconds=max(mine)), "end": t_end,
                     "title": topics.get(conv) or "Teams call", "people": len(parts)})
+    # calls that are not meetings (1:1 and ad-hoc): skip any already covered by a meeting above
+    for c in calls.values():
+        if c["state"] != "Accepted":
+            continue
+        s0 = datetime.fromisoformat(c["start"][:26].rstrip("Z") + "+00:00").astimezone()
+        e0 = datetime.fromisoformat(c["end"][:26].rstrip("Z") + "+00:00").astimezone()
+        if not start <= e0 < end or e0 <= s0 or any(m["start"] < e0 and s0 < m["end"] for m in out):
+            continue
+        other = names.get(c["to"] if c["dir"] == "Outgoing" else c["from"])
+        arrow = "to" if c["dir"] == "Outgoing" else "from"
+        out.append({"start": s0, "end": e0, "people": 2 if c["type"] == "TwoParty" else 3,
+                    "title": f"Call {arrow} {other}" if other else f"Call ({c['dir'].lower() or 'unnamed'})"})
     return sorted(out, key=lambda m: m["start"])
