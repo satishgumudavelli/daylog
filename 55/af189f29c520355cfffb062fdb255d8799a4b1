@@ -1,0 +1,19 @@
+teams_calendar.py
+  s_3bdcfe3d7183d0::t_d1d17bdf743456 76-105,108-109,134-135,137,146,154,166-177
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "55af189f29c520355cfffb062fdb255d8799a4b1",
+  "prompts": {},
+  "sessions": {
+    "s_3bdcfe3d7183d0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ff7ada0f-d668-4826-ac95-beb4b399d8ce",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "satish.gumudavelli <satish.gumudavelli@kitchen365.com>"
+    }
+  }
+}
