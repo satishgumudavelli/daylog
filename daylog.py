@@ -445,6 +445,6 @@ if not a.no_claude:
 # ---------------- print sections in display order ----------------
 text, sys.stdout = sys.stdout.getvalue(), sys.__stdout__
 parts = re.split(r"(?m)^(?==== )", text)
-ORDER = ["TIME BY TASK", "GIT COMMITS", "MEETINGS", "PC ACTIVITY", "EDITOR", "TERMINAL", "SITES", "ACTIVITY HIGHLIGHTS", "SEARCHES", "TICKETS", "CLAUDE", "BROWSER"]
+ORDER = ["TIME BY TASK", "GIT COMMITS", "MEETINGS", "CLAUDE", "TICKETS", "BROWSER", "PC ACTIVITY", "EDITOR", "TERMINAL", "SITES", "ACTIVITY HIGHLIGHTS", "SEARCHES"]
 rank = lambda p: next((i for i, k in enumerate(ORDER) if p.startswith("=== " + k)), 9)
 print("\n".join(p.rstrip("\n") + "\n" for p in sorted((p for p in parts if p.strip()), key=rank)))
