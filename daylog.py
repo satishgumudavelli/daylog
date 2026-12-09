@@ -321,6 +321,14 @@ if not a.no_teams and meets:
     print(f"=== MEETINGS (from Teams for Linux data, {fmt(sum((e - s for s, e, _ in merged), timedelta()))}) ===")
     for m in meets:
         print(f"{m['start']:%H:%M}-{m['end']:%H:%M}  {fmt(m['end'] - m['start']):>7}  {m['title'][:60]}  ({m['people']} people)")
+        if m.get("names"):
+            print(f"              with: {', '.join(m['names'][:8])}{' +%d more' % (len(m['names']) - 8) if len(m['names']) > 8 else ''}")
+        chat = m.get("chat", [])
+        if chat:
+            tk = sorted({t for c in chat for t in c[3]})
+            print(f"              chat: {len(chat)} message(s)" + (f"; tickets shared: {', '.join(tk)}" if tk else ""))
+            for t, who, text, _ in chat[:3]:
+                print(f"                {t:%H:%M} {who.split()[0] if who else '?'}: {text[:90]}")
     print()
 
 if not a.no_teams and not meets:

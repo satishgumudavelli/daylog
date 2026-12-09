@@ -64,7 +64,7 @@ def all_values(d):
 
 
 # ---------------- Teams meetings from the Teams for Linux profile (read-only) ----------------
-import re
+import re, html
 from datetime import datetime, timedelta, timezone
 
 ROOT = os.path.expanduser("~/.config/teams-for-linux/Partitions")
@@ -102,9 +102,33 @@ def _scan_call(v, calls, names):
                   "from": oid.group(1).decode() if oid else "", "to": tid.group(1).decode() if tid else ""}
 
 
-def _scan(path, ended, topics, calls=None, names=None):
+def _scan_msg(v, msgs):
+    """Typed chat message in a call/meeting thread -> msgs[conv][ms] = [sender, text, tickets]."""
+    if b"RichText/Html" not in v and b'"\x04Text' not in v:
+        return
+    cv = re.search(rb"(19:[A-Za-z0-9_\-.:@]+?@thread\.[a-z0-9]+)", v)
+    i = re.search(rb'\x02id"\x0d(\d{13})', v) or re.search(rb'"id"[^\d]{0,3}(\d{13})"', v)
+    c = re.search(rb'content"[\x00-\x1f\x80-\xff]{0,4}(.{3,1500}?)(?:"\x0bcontentHash|\x00)', v, re.S)
+    if not (cv and i and c):
+        return
+    raw = c.group(1).decode("utf8", "ignore")
+    lt = raw.find("<")
+    if 0 < lt <= 4:  # drop leftover length-prefix bytes
+        raw = raw[lt:]
+    who = _str(v, rb"imDisplayName")[0]
+    if not who or raw.lstrip().startswith(("{", '\\"{')) or raw.startswith("Call Logs"):  # system / bot payloads
+        return
+    tk = sorted(set(re.findall(r"browse/([A-Z][A-Z0-9]+-\d+)", raw)))
+    text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", raw))).strip()
+    if text:
+        msgs.setdefault(cv.group(1).decode(), {})[i.group(1).decode()] = [who, text[:300], tk]
+
+
+def _scan(path, ended, topics, calls=None, names=None, msgs=None):
     it = table_values(path) if path.endswith(".ldb") else log_values(path)
     for _k, v in it:
+        if msgs is not None and b"messageType" in v and b"conversationId" in v:
+            _scan_msg(v, msgs)
         if calls is not None and b"callHistoryBucket" in v:
             _scan_call(v, calls, names)
         if b"topic" in v:
@@ -137,10 +161,10 @@ def meetings(start, end, me_tokens):
         cache = json.load(open(CACHE))
     except (OSError, ValueError):
         cache = {}
-    if cache.get("v") != 2:  # v2 adds call history; rescan everything once
+    if cache.get("v") != 3:  # v3 adds call history and chat messages; rescan everything once
         cache = {}
     done, ended, topics = cache.get("files", {}), cache.get("ended", {}), cache.get("topics", {})
-    calls, names = cache.get("calls", {}), cache.get("names", {})
+    calls, names, msgs = cache.get("calls", {}), cache.get("names", {}), cache.get("msgs", {})
     dirs = glob.glob(ROOT + "/*/IndexedDB/*.leveldb") + glob.glob(ROOT + "/*/WebStorage/*/IndexedDB/*.leveldb")
     changed = False
     for d in dirs:
@@ -149,7 +173,7 @@ def meetings(start, end, me_tokens):
             if done.get(f) == mt:
                 continue
             try:
-                _scan(f, ended, topics, calls, names)
+                _scan(f, ended, topics, calls, names, msgs)
             except Exception:
                 continue
             done[f] = mt
@@ -157,7 +181,7 @@ def meetings(start, end, me_tokens):
     if changed:
         try:
             os.makedirs(os.path.dirname(CACHE), exist_ok=True)
-            json.dump({"v": 2, "files": done, "ended": ended, "topics": topics, "calls": calls, "names": names}, open(CACHE, "w"))
+            json.dump({"v": 3, "files": done, "ended": ended, "topics": topics, "calls": calls, "names": names, "msgs": msgs}, open(CACHE, "w"))
         except OSError:
             pass
     out = []
@@ -168,7 +192,10 @@ def meetings(start, end, me_tokens):
         if not mine or not start <= t_end < end:
             continue
         out.append({"start": t_end - timedelta(seconds=max(mine)), "end": t_end,
-                    "title": topics.get(conv) or "Teams call", "people": len(parts)})
+                    "title": topics.get(conv) or "Teams call", "people": len(parts),
+                    "names": sorted({n for n, _ in parts if n and "notetaker" not in n.lower()}),
+                    "chat": sorted((datetime.fromtimestamp(int(k) / 1000).astimezone(), *m) for k, m in msgs.get(conv, {}).items()
+                                   if t_end - timedelta(seconds=max(mine) + 300) <= datetime.fromtimestamp(int(k) / 1000).astimezone() <= t_end + timedelta(minutes=5))})
     # calls that are not meetings (1:1 and ad-hoc): skip any already covered by a meeting above
     for c in calls.values():
         if c["state"] != "Accepted":
