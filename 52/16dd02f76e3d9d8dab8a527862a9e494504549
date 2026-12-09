@@ -1,0 +1,27 @@
+README.md
+  s_3bdcfe3d7183d0::t_1c211f6918e9f7 61-70
+build_deb.sh
+  s_3bdcfe3d7183d0::t_4e1651f8135de5 10,25
+daylog.py
+  s_3bdcfe3d7183d0::t_a5149da4ff768e 320-334,341-344,347-352,475
+daylog_gui.py
+  s_3bdcfe3d7183d0::t_bf24f99057fc1e 238-276
+recorder.py
+  s_3bdcfe3d7183d0::t_3a64d070de1b75 1-123
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "5216dd02f76e3d9d8dab8a527862a9e494504549",
+  "prompts": {},
+  "sessions": {
+    "s_3bdcfe3d7183d0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ff7ada0f-d668-4826-ac95-beb4b399d8ce",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "satish.gumudavelli <satish.gumudavelli@kitchen365.com>"
+    }
+  }
+}
