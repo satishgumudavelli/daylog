@@ -1,0 +1,23 @@
+daylog.py
+  s_9ed446b942fe17::t_337b1e7be3013a 247
+daylog_gui.py
+  s_9ed446b942fe17::t_337b1e7be3013a 311-313
+README.md
+  s_9ed446b942fe17::t_337b1e7be3013a 69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "af061411febf05e3ca664c29c9cfbbbcdce4265b",
+  "prompts": {},
+  "sessions": {
+    "s_9ed446b942fe17": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "50821bf3-3a3b-4721-8e9a-6f42e47d30f6",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "satish.gumudavelli <satish.gumudavelli@kitchen365.com>"
+    }
+  }
+}
