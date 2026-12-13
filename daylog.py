@@ -244,7 +244,8 @@ def on_end(t):
     return next((y for x, y in pc_on if x <= t < y), None)
 
 spent, site_t, site_n, site_gt, group_t, group_n = {}, {}, {}, {}, {}, {}
-add = lambda task, kind, d: spent.setdefault(task, {k: timedelta() for k in "bcmse"}).__setitem__(kind, spent[task][kind] + d)
+TMAP = cfg.get("task_map") or {}  # GUI right-click: count one ticket's time under another
+add = lambda task, kind, d: (lambda task: spent.setdefault(task, {k: timedelta() for k in "bcmse"}).__setitem__(kind, spent[task][kind] + d))(TMAP.get(task, task))
 for i, (now, kind, _p, task, _pr) in enumerate(events):
     nxt = events[i + 1][0] if i + 1 < len(events) else now
     seg = min(nxt - now, CAP)

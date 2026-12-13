@@ -66,6 +66,8 @@ Options: `--full` (every URL, not de-duplicated), `--no-claude` (skip Claude ses
 
 **Reassign sessions...** lists the day's Claude sessions with the task chosen automatically. Type `AD-32`, or split a session by time: `09:20 AD-32, 14:00 PRIM-5841`. Saved in `~/.config/daylog.json`; press Save and re-run. By default a session follows the latest ticket key you typed in it.
 
+In the time table, **double-click** a ticket row to assign sessions to it, or **right-click** it to count all its time under another ticket (e.g. UBW-8 -> UBW-16; blank = undo). Saved as `task_map` in the config.
+
 ## How time is estimated
 
 Browser visits and Claude messages go on one timeline. Each event owns the time until the next event, capped at 10 minutes, so time spent in both at once is counted once. A ticket seen on a Jira/Bitbucket page becomes the current task for following pages until a 45-minute idle break. Claude sessions map to the first ticket key in their title or prompts, otherwise to `Claude: <project>`. YouTube, LinkedIn and similar sites are counted as non-work (see `NONWORK` in `daylog.py`).

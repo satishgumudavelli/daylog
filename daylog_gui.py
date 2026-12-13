@@ -3,7 +3,7 @@
 Repo list + selection persist in ~/.config/daylog.json."""
 import calendar, glob, json, os, re, subprocess, sys, tkinter as tk
 from datetime import date, datetime
-from tkinter import filedialog, scrolledtext
+from tkinter import filedialog, scrolledtext, simpledialog
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CFG = os.path.expanduser("~/.config/daylog.json")
@@ -157,13 +157,13 @@ for t, f in (("Select all", select_all), ("Clear selection", clear_sel), ("+ Fol
     tk.Button(bf, text=t, command=f).pack(fill="x", pady=1)
 
 # ---- reassign Claude sessions to tasks ----
-def reassign():
+def reassign(task=None):
     cmd = [sys.executable, os.path.join(HERE, "daylog.py"), d.get(), "--sessions-json"]
     try:
         sessions = json.loads(subprocess.run(cmd, capture_output=True, text=True).stdout or "[]")
     except ValueError:
         sessions = []
-    win = tk.Toplevel(root); win.title(f"Reassign Claude sessions - {d.get()}"); win.geometry("1000x560"); win.transient(root); win.grab_set()
+    win = tk.Toplevel(root); win.title(f"Reassign Claude sessions - {d.get()}"); win.geometry("1150x560"); win.transient(root); win.grab_set()
     tk.Label(win, justify="left", fg="#444", text='Task for each session: "AD-32", or split by time: "09:20 AD-32, 14:00 PRIM-5841" '
              "(a task applies from its time until the next one).\nLeave blank to use the automatic task. Then press Run again.").pack(anchor="w", padx=8, pady=6)
     holder = tk.Frame(win); holder.pack(fill="both", expand=True, padx=8)
@@ -174,10 +174,13 @@ def reassign():
     vars_ = {}
     for r, s in enumerate(sessions):
         tk.Label(inner, text=f"{s['first']}-{s['last']}", font=("monospace", 10)).grid(row=r, column=0, sticky="w", padx=4, pady=2)
-        tk.Label(inner, text=f"[{s['proj']}{' @ ' + s['branch'] if s.get('branch') else ''}] {s['title'][:48]}", anchor="w", width=62).grid(row=r, column=1, sticky="w")
-        tk.Label(inner, text="auto: " + s["auto"], fg="#2b5797", width=24, anchor="w").grid(row=r, column=2)
+        tk.Label(inner, text=f"[{s['proj']}{' @ ' + s['branch'] if s.get('branch') else ''}] {s['title'][:48]}", anchor="w", width=52).grid(row=r, column=1, sticky="w")
+        tk.Label(inner, text="auto: " + s["auto"], fg="#2b5797", width=20, anchor="w").grid(row=r, column=2)
         vars_[s["id"]] = v = tk.StringVar(value=s["override"])
-        tk.Entry(inner, textvariable=v, width=30).grid(row=r, column=3, padx=4)
+        cell = tk.Frame(inner); cell.grid(row=r, column=3, padx=4)
+        if task:  # pack button first so it is never clipped
+            tk.Button(cell, text="-> " + task, command=lambda v=v: v.set(task), bg="#2b5797", fg="white").pack(side="right", padx=2)
+        tk.Entry(cell, textvariable=v, width=14).pack(side="left")
     if not sessions:
         tk.Label(inner, text="No Claude sessions that day.").grid(row=0, column=0, padx=8, pady=8)
 
@@ -294,6 +297,28 @@ def all_secs(hide):
 
 tk.Button(top2, text="Expand all", command=lambda: all_secs(False)).pack(side="right", padx=2)
 tk.Button(top2, text="Collapse all", command=lambda: all_secs(True)).pack(side="right")
+
+def row_task(e):  # double-click a ticket row in the time table -> reassign sessions to it
+    line = out.get("current linestart", "current lineend").split("\t")
+    if len(line) > 1 and re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", line[1].strip()):
+        reassign(line[1].strip())
+out.bind("<Double-Button-1>", row_task)
+
+def merge_task(e):  # right-click a ticket row -> count its time under another ticket
+    line = out.get(f"@{e.x},{e.y} linestart", f"@{e.x},{e.y} lineend").split("\t")
+    if len(line) > 1 and re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", line[1].strip()):
+        src = line[1].strip()
+        cur = cfg.get("task_map", {}).get(src, "")
+        dst = simpledialog.askstring("Assign time", f"Count all {src} time as which ticket?\n(blank = undo)", initialvalue=cur, parent=root)
+        if dst is None:
+            return
+        tm = cfg.setdefault("task_map", {})
+        if dst.strip() and dst.strip() != src:
+            tm[src] = dst.strip()
+        else:
+            tm.pop(src, None)
+        save_cfg(); run()
+out.bind("<Button-3>", merge_task)
 
 root.bind("<Return>", run)
 root.mainloop()
