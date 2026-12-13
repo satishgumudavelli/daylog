@@ -308,11 +308,11 @@ def merge_task(e):  # right-click a ticket row -> count its time under another t
     line = out.get(f"@{e.x},{e.y} linestart", f"@{e.x},{e.y} lineend").split("\t")
     if len(line) > 1 and re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", line[1].strip()):
         src = line[1].strip()
-        cur = cfg.get("task_map", {}).get(src, "")
-        dst = simpledialog.askstring("Assign time", f"Count all {src} time as which ticket?\n(blank = undo)", initialvalue=cur, parent=root)
+        tm = cfg.setdefault("task_map", {}).setdefault(d.get(), {})  # per day
+        cur = tm.get(src, "")
+        dst = simpledialog.askstring("Assign time", f"On {d.get()}, count all {src} time as which ticket?\n(blank = undo)", initialvalue=cur, parent=root)
         if dst is None:
             return
-        tm = cfg.setdefault("task_map", {})
         if dst.strip() and dst.strip() != src:
             tm[src] = dst.strip()
         else:
