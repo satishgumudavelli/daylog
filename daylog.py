@@ -248,17 +248,23 @@ TMAP = (cfg.get("task_map") or {}).get(a.date, {})  # GUI right-click: count one
 add = lambda task, kind, d: (lambda task: spent.setdefault(task, {k: timedelta() for k in "bcmse"}).__setitem__(kind, spent[task][kind] + d))(TMAP.get(task, task))
 # Sources add up independently: a Claude session owns its own active time (its next prompt/reply, capped),
 # even while a meeting runs; web/editor/shell share one timeline and are reduced by meeting time.
-nxt_other, last_o = {}, None
+nxt_other, last_o, cl = {}, None, []  # cl: union of Claude time already counted
 for i in range(len(events) - 1, -1, -1):
     if events[i][1] != "c":
         nxt_other[i], last_o = last_o, events[i][0]
-for i, (now, kind, _p, task, _pr, *rest) in enumerate(events):
+for i in sorted(range(len(events)), key=lambda j: (events[j][1] != "c", j)):  # Claude first, so others can skip its time
+    now, kind, _p, task, _pr, *rest = events[i]
     nxt = (rest[0] if rest else None) if kind == "c" else nxt_other[i]
     seg = min(nxt - now, CAP) if nxt else timedelta()
     lim = on_end(now)
     if lim:
         seg = min(seg, max(timedelta(), lim - now))  # nothing counts after the PC shut down
-    d = max(timedelta(), seg - (timedelta() if kind == "c" else cover(now, now + seg, merged)) - cover(now, now + seg, pc_sleep))
+    d = max(timedelta(), seg - (cover(now, now + seg, cl) if kind == "c" else cover(now, now + seg, merged) + cover(now, now + seg, cl)) - cover(now, now + seg, pc_sleep))
+    if kind == "c" and seg:  # sessions running at the same time count each minute once (first session in time order owns it)
+        if cl and now <= cl[-1][1]:
+            cl[-1] = (cl[-1][0], max(cl[-1][1], now + seg))
+        else:
+            cl.append((now, now + seg))
     add(task, kind, d)
     if kind == "b":
         dom = S.domain(_p[1])
@@ -291,7 +297,7 @@ for k, s in sorted(spent.items(), key=lambda kv: -sum(kv[1].values(), timedelta(
     if ncommits.get(k):
         src += f" · {ncommits[k]} commit{'s' if ncommits[k] > 1 else ''}"
     trow(v, k, mx, src, names.get(k, ""))
-print("(Events with no ticket take the ticket of a nearby commit when one exists. Claude, web+terminal and meetings each count their own time, so a day can total more than the clock; time after shutdown or asleep is never counted. Offline work is not counted.)\n")
+print("(Events with no ticket take the ticket of a nearby commit when one exists. Claude time (parallel sessions counted once) and meetings each count in full, so a day can total more than the clock; web/terminal time inside Claude or meeting time goes to those; time after shutdown or asleep is never counted. Offline work is not counted.)\n")
 
 # ---------------- PC activity ----------------
 print("=== PC ACTIVITY (boot and sleep from system logs) ===")
