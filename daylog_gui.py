@@ -269,7 +269,7 @@ def run(*_):
         head, _, body = sec.partition("\n")
         # time + git open; tickets, claude, browser collapsed (click a header to toggle)
         opened = head.startswith(("=== TIME", "=== GIT", "=== MEETINGS")) or not head.startswith("===")
-        out.tag_config(f"b{i}", elide=not opened)
+        out.tag_config(f"b{i}", elide=not opened); out.tag_raise("hid")  # hid must outrank the section tag or it shows
         out.insert("end", ("▼ " if opened else "▶ ") + head.strip("= ") + "\n", ("h", f"h{i}"))
         out.tag_bind(f"h{i}", "<Button-1>", lambda e, i=i: toggle(i))
         out.tag_bind(f"h{i}", "<Enter>", lambda e: out.config(cursor="hand2"))

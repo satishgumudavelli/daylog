@@ -131,6 +131,11 @@ def _scan(path, ended, topics, calls=None, names=None, msgs=None):
             _scan_msg(v, msgs)
         if calls is not None and b"callHistoryBucket" in v:
             _scan_call(v, calls, names)
+        if names is not None and b"ADUser" in v and b"displayName" in v:  # contact profile: orgid -> name
+            i = re.search(rb'mri".{0,3}?(8:orgid:[0-9a-f-]{36})', v)
+            n = _str(v, rb"displayName")[0]
+            if i and n:
+                names.setdefault(i.group(1).decode(), n)
         if b"topic" in v:
             for m in re.finditer(rb'\x05topic"(.)', v):
                 n = m.group(1)[0]
@@ -161,7 +166,7 @@ def meetings(start, end, me_tokens):
         cache = json.load(open(CACHE))
     except (OSError, ValueError):
         cache = {}
-    if cache.get("v") != 3:  # v3 adds call history and chat messages; rescan everything once
+    if cache.get("v") != 5:  # v4 adds contact names; v3 added call history and chat messages; rescan everything once
         cache = {}
     done, ended, topics = cache.get("files", {}), cache.get("ended", {}), cache.get("topics", {})
     calls, names, msgs = cache.get("calls", {}), cache.get("names", {}), cache.get("msgs", {})
@@ -181,7 +186,7 @@ def meetings(start, end, me_tokens):
     if changed:
         try:
             os.makedirs(os.path.dirname(CACHE), exist_ok=True)
-            json.dump({"v": 3, "files": done, "ended": ended, "topics": topics, "calls": calls, "names": names, "msgs": msgs}, open(CACHE, "w"))
+            json.dump({"v": 5, "files": done, "ended": ended, "topics": topics, "calls": calls, "names": names, "msgs": msgs}, open(CACHE, "w"))
         except OSError:
             pass
     out = []
