@@ -200,7 +200,7 @@ def trow(v, name, mxv, src="", title=""):  # one table row: tab-separated for th
 # ticket of a commit made within ANCHOR after them (Claude/editor: only in that commit's repo).
 events = [[S.wk(t), "b", (title or "", url), None, ""] for t, title, url in rows]
 for s in found:
-    events += [[t, "c", s["task_at"](t), None, s["proj"]] for t in s["stamps"]]
+    events += [[t, "c", s["task_at"](t), None, s["proj"], t2] for t, t2 in zip(s["stamps"], s["stamps"][1:] + [None])]  # [5] = next stamp of the same session
 events += [[t, "e", path, None, S.project_of(path)] for t, path, _ in ed_ev]
 events += [[t, "s", S.redact(cmd), None, ""] for t, cmd in sh_ev]
 events.sort(key=lambda e: e[0])
@@ -246,13 +246,19 @@ def on_end(t):
 spent, site_t, site_n, site_gt, group_t, group_n = {}, {}, {}, {}, {}, {}
 TMAP = (cfg.get("task_map") or {}).get(a.date, {})  # GUI right-click: count one ticket's time under another, per day
 add = lambda task, kind, d: (lambda task: spent.setdefault(task, {k: timedelta() for k in "bcmse"}).__setitem__(kind, spent[task][kind] + d))(TMAP.get(task, task))
-for i, (now, kind, _p, task, _pr) in enumerate(events):
-    nxt = events[i + 1][0] if i + 1 < len(events) else now
-    seg = min(nxt - now, CAP)
+# Sources add up independently: a Claude session owns its own active time (its next prompt/reply, capped),
+# even while a meeting runs; web/editor/shell share one timeline and are reduced by meeting time.
+nxt_other, last_o = {}, None
+for i in range(len(events) - 1, -1, -1):
+    if events[i][1] != "c":
+        nxt_other[i], last_o = last_o, events[i][0]
+for i, (now, kind, _p, task, _pr, *rest) in enumerate(events):
+    nxt = (rest[0] if rest else None) if kind == "c" else nxt_other[i]
+    seg = min(nxt - now, CAP) if nxt else timedelta()
     lim = on_end(now)
     if lim:
         seg = min(seg, max(timedelta(), lim - now))  # nothing counts after the PC shut down
-    d = max(timedelta(), seg - cover(now, now + seg, merged) - cover(now, now + seg, pc_sleep))
+    d = max(timedelta(), seg - (timedelta() if kind == "c" else cover(now, now + seg, merged)) - cover(now, now + seg, pc_sleep))
     add(task, kind, d)
     if kind == "b":
         dom = S.domain(_p[1])
@@ -285,7 +291,7 @@ for k, s in sorted(spent.items(), key=lambda kv: -sum(kv[1].values(), timedelta(
     if ncommits.get(k):
         src += f" · {ncommits[k]} commit{'s' if ncommits[k] > 1 else ''}"
     trow(v, k, mx, src, names.get(k, ""))
-print("(Events with no ticket take the ticket of a nearby commit when one exists. Time after shutdown, asleep or in a meeting is not double counted. Offline work is not counted.)\n")
+print("(Events with no ticket take the ticket of a nearby commit when one exists. Claude, web+terminal and meetings each count their own time, so a day can total more than the clock; time after shutdown or asleep is never counted. Offline work is not counted.)\n")
 
 # ---------------- PC activity ----------------
 print("=== PC ACTIVITY (boot and sleep from system logs) ===")
