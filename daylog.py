@@ -285,8 +285,36 @@ if a.sites_json:
                       for d, t in sorted(site_t.items(), key=lambda kv: -kv[1]) if t >= timedelta(seconds=30)]))
     sys.exit(0)
 
+if pc_on:  # quiet time is needed early: the day's total is capped at the time actively at the PC
+    pts = sorted([e[0] for e in events] + [t for ms_, me_, _ in merged for t in (ms_, me_)])
+    idle = []
+    for x, y in zip(pts, pts[1:]):
+        if y - x > GAP:
+            idle.append((x, y))
+    for x, y in pc_on:  # before the first / after the last activity while the PC was on
+        ins = [p for p in pts if x <= p <= y]
+        if ins and ins[0] - x > GAP: idle.append((x, ins[0]))
+        if ins and y - ins[-1] > GAP: idle.append((ins[-1], y))
+        if not ins and y - x > GAP: idle.append((x, y))
+    idle_t, quiet = timedelta(), []
+    for x, y in sorted(idle):
+        dur = cover(x, y, pc_on) - cover(x, y, pc_sleep)
+        if dur > GAP:
+            idle_t += dur
+            quiet.append((x, y, dur))
+    on_t, sl_t = sum((y - x for x, y in pc_on), timedelta()), cover(start, end, pc_sleep)
+    active = max(timedelta(), on_t - sl_t - idle_t)
+
 tot = sum((sum(s.values(), timedelta()) for s in spent.values()), timedelta())
-print(f"=== TIME BY TASK (browser, Claude, meetings, editor, terminal; estimated) - total {fmt(tot)} ===")
+if pc_on and tot > active > timedelta():  # sources overlap (Claude + meetings), but you can't work more than you were at the PC
+    f = active / tot
+    for sp in spent.values():
+        for k in sp:
+            sp[k] = sp[k] * f
+    capped, tot = True, active
+else:
+    capped = False
+print(f"=== TIME BY TASK (browser, Claude, meetings, editor, terminal; estimated) - total {fmt(tot)}{' (scaled down to time at the PC)' if capped else ''} ===")
 mx = max((sum(s.values(), timedelta()) for s in spent.values()), default=timedelta(1))
 LABEL = (("web", "b"), ("claude", "c"), ("meeting", "m"), ("editor", "e"), ("shell", "s"))
 for k, s in sorted(spent.items(), key=lambda kv: -sum(kv[1].values(), timedelta())):
@@ -308,23 +336,8 @@ else:
         print(f"On      {x:%H:%M} -> {y:%H:%M}  ({fmt(y - x)})")
     for x, y in pc_sleep:
         print(f"Asleep  {x:%H:%M} -> {y:%H:%M}  ({fmt(y - x)})")
-    pts = sorted([e[0] for e in events] + [t for ms_, me_, _ in merged for t in (ms_, me_)])
-    idle = []
-    for x, y in zip(pts, pts[1:]):
-        if y - x > GAP:
-            idle.append((x, y))
-    for x, y in pc_on:  # before the first / after the last activity while the PC was on
-        ins = [p for p in pts if x <= p <= y]
-        if ins and ins[0] - x > GAP: idle.append((x, ins[0]))
-        if ins and y - ins[-1] > GAP: idle.append((ins[-1], y))
-        if not ins and y - x > GAP: idle.append((x, y))
-    idle_t = timedelta()
-    for x, y in sorted(idle):
-        dur = cover(x, y, pc_on) - cover(x, y, pc_sleep)
-        if dur > GAP:
-            idle_t += dur
-            print(f"Quiet   {x:%H:%M} -> {y:%H:%M}  ({fmt(dur)} with no browser, Claude, editor, terminal or meeting activity)")
-    on_t, sl_t = sum((y - x for x, y in pc_on), timedelta()), cover(start, end, pc_sleep)
+    for x, y, dur in quiet:
+        print(f"Quiet   {x:%H:%M} -> {y:%H:%M}  ({fmt(dur)} with no browser, Claude, editor, terminal or meeting activity)")
     print(f"Summary: on {fmt(on_t)}, asleep {fmt(sl_t)}, quiet {fmt(idle_t)}  ->  about {fmt(max(timedelta(), on_t - sl_t - idle_t))} actively at the PC")
     print("(Ubuntu does not log screen lock, so locked time shows up as quiet.)")
 print()
