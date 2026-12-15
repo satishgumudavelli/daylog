@@ -248,6 +248,7 @@ out.tag_config("bold", font=(MONO, 10, "bold"))
 out.tag_config("bar", background="#2b5797")
 out.tag_config("dur", font=(MONO, 10, "bold"))
 out.tag_config("gap", foreground="#b36b00", font=("monospace", 10, "italic"))
+out.tag_config("hid", elide=True)  # full task key, used by right-click merge
 out.tag_config("repo", foreground="#2b5797", font=("monospace", 10, "bold"))
 
 def run(*_):
@@ -275,10 +276,10 @@ def run(*_):
         out.tag_bind(f"h{i}", "<Leave>", lambda e: out.config(cursor=""))
         for line in body.splitlines():
             if "\t" in line:  # time-by-task row: duration | task | bar | sources | title
-                dur, task, nbar, src, title = (line.split("\t") + [""] * 5)[:5]
+                dur, task, nbar, src, title, key = (line.split("\t") + [""] * 6)[:6]
                 bt = (f"b{i}",)
                 out.insert("end", dur, bt + ("dur",)); out.insert("end", "\t" + task + "\t", bt)
-                out.insert("end", " " * int(nbar or 0), bt + ("bar",)); out.insert("end", "\t" + src + "\t" + title + "\n", bt)
+                out.insert("end", " " * int(nbar or 0), bt + ("bar",)); out.insert("end", "\t" + src + "\t" + title, bt); out.insert("end", "\t" + key, bt + ("hid",)); out.insert("end", "\n", bt)
                 continue
             bold = (head.startswith("=== GIT") and re.match(r"\d\d:\d\d ", line)) or (head.startswith("=== CLAUDE") and re.match(r"\d\d:\d\d-\d\d:\d\d ", line))
             tag = "bold" if bold else "gap" if "---- gap" in line else "repo" if line.startswith("[") and line.endswith("]") else ""
@@ -306,11 +307,11 @@ out.bind("<Double-Button-1>", row_task)
 
 def merge_task(e):  # right-click a ticket row -> count its time under another ticket
     line = out.get(f"@{e.x},{e.y} linestart", f"@{e.x},{e.y} lineend").split("\t")
-    if len(line) > 1 and re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", line[1].strip()):
-        src = line[1].strip()
+    if len(line) > 5 and line[5].strip():  # any row: ticket, meeting, no-ticket...
+        src = line[5].strip()
         tm = cfg.setdefault("task_map", {}).setdefault(d.get(), {})  # per day
         cur = tm.get(src, "")
-        dst = simpledialog.askstring("Assign time", f"On {d.get()}, count all {src} time as which ticket?\n(blank = undo)", initialvalue=cur, parent=root)
+        dst = simpledialog.askstring("Assign time", f"On {d.get()}, count all {src} time as which task/ticket?\n(blank = undo)", initialvalue=cur, parent=root)
         if dst is None:
             return
         if dst.strip() and dst.strip() != src:

@@ -188,7 +188,7 @@ cover = lambda t0, t1, ivs: sum((max(timedelta(), min(t1, y) - max(t0, x)) for x
 def trow(v, name, mxv, src="", title=""):  # one table row: tab-separated for the window, aligned text otherwise
     n = max(1, round(20 * v / mxv)) if mxv else 1
     if a.gui:
-        print("\t".join((fmt(v), name if len(name) <= 32 else name[:31] + "…", str(n), src, title)))
+        print("\t".join((fmt(v), name if len(name) <= 32 else name[:31] + "…", str(n), src, title, name)))  # last field: full task key (name above may be cut)
     else:
         print(f"{fmt(v):>7}  {name:<24} {'█' * n:<20} {src:<44} {title}")
 
