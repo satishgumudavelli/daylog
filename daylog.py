@@ -102,13 +102,17 @@ def parse_override(text):
             rules.append((int(m.group(1) or 0) * 60 + int(m.group(2) or 0), m.group(3)))
     return sorted(rules)
 
+utc_days = {x.astimezone(timezone.utc).strftime("%Y-%m-%d") for x in (start, end - timedelta(seconds=1))}
+d1, d2 = (x.encode() for x in (sorted(utc_days) * 2 if len(utc_days) == 1 else sorted(utc_days)))
 found = []  # dicts: id, proj, title, first, last, active, prompts, stamps, task_at
 if not a.no_claude:
     for f in glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl")):
         if datetime.fromtimestamp(os.path.getmtime(f)).astimezone() < start:
             continue  # untouched since before that day
         stamps, prompts, title, branches = [], [], "", []
-        for line in open(f, errors="ignore"):
+        for line in open(f, "rb"):
+            if d1 not in line and d2 not in line and b'"ai-title"' not in line:
+                continue  # cheap pre-filter: skip decoding/parsing lines from other days (stamps are UTC)
             try:
                 o = json.loads(line)
             except ValueError:
