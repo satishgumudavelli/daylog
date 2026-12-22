@@ -1,0 +1,29 @@
+daylog_gui.py
+  s_aa563bd771704d::t_c517393406c948 341-364
+  s_aa563bd771704d::t_99b91c1c0fa7cc 4,6-7
+update.py
+  s_aa563bd771704d::t_c517393406c948 1-57
+README.md
+  s_aa563bd771704d::t_99b91c1c0fa7cc 18-20
+  s_aa563bd771704d::t_7efb55ec5e3448 60
+build_deb.sh
+  s_aa563bd771704d::t_c517393406c948 10
+teams_calendar.py
+  s_aa563bd771704d::t_7efb55ec5e3448 72-75,178
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4224189e77a7760d9a145c18f606079c3c2c3d49",
+  "prompts": {},
+  "sessions": {
+    "s_aa563bd771704d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c4f4f629-9a4b-4183-9125-be832f4fc625",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "satish.gumudavelli <satish.gumudavelli@kitchen365.com>"
+    }
+  }
+}
