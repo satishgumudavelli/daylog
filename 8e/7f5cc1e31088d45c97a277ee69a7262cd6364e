@@ -1,0 +1,31 @@
+README.md
+  s_aa563bd771704d::t_7cf0c1101af1a4 6,58
+  s_aa563bd771704d::t_f2320d3b2a8bfc 69
+  s_aa563bd771704d::t_93d125fcbe2a4c 73
+daylog_gui.py
+  s_aa563bd771704d::t_f2320d3b2a8bfc 254,256,259-262,304-322
+daylog.py
+  s_aa563bd771704d::t_6b10b39efaf46f 458,466
+  s_aa563bd771704d::t_93d125fcbe2a4c 280,288-289,314,354-355,369-370,424-426,428-429,432,436-438
+  s_aa563bd771704d::t_f2320d3b2a8bfc 37,208,254,313,368,371-408,411-423
+  s_aa563bd771704d::t_72c054903dbec6 256-279,281-282,287,290-311,323-325,347,358-360,363-364,409-410,439
+teams_calendar.py
+  s_aa563bd771704d::t_8f041ae4c07338 70-71,177
+  s_aa563bd771704d::t_7cf0c1101af1a4 176
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8e7f5cc1e31088d45c97a277ee69a7262cd6364e",
+  "prompts": {},
+  "sessions": {
+    "s_aa563bd771704d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c4f4f629-9a4b-4183-9125-be832f4fc625",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "satish.gumudavelli <satish.gumudavelli@kitchen365.com>"
+    }
+  }
+}
