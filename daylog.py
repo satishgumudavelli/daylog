@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Daily work log from browser history, Claude Code sessions, Teams meetings and git commits.
+"""Daily work log from browser history, Claude Code / Cursor / Copilot sessions, Teams meetings and git commits.
 
 Usage: daylog.py YYYY-MM-DD [--repos DIR ...] [--author "NAME,EMAIL,..."] [--me "Teams name"] [--full]
 Everything is read from local files. No network, no API, no Claude tokens.
@@ -26,6 +26,7 @@ ap.add_argument("--repos", nargs="*", default=["."])
 ap.add_argument("--author", default=None, help="git author(s), comma-separated names/emails; * = everyone (default: git config user.name)")
 ap.add_argument("--me", default=None, help="your name as shown in Teams, to find your meetings (default: derived from author)")
 ap.add_argument("--no-claude", action="store_true", help="skip Claude Code sessions")
+ap.add_argument("--no-chats", action="store_true", help="skip Cursor and Copilot chats")
 ap.add_argument("--no-editor", action="store_true", help="skip Cursor/VS Code activity")
 ap.add_argument("--no-shell", action="store_true", help="skip terminal history")
 ap.add_argument("--no-teams", action="store_true", help="skip Teams meetings")
@@ -33,7 +34,7 @@ ap.add_argument("--merges", action="store_true", help="also list merge commits (
 ap.add_argument("--gui", action="store_true", help="tab-separated time table (used by the window)")
 ap.add_argument("--full", action="store_true", help="show every page, not deduped by path")
 ap.add_argument("--sites-json", action="store_true", help="print the day's sites as JSON (for the GUI) and exit")
-ap.add_argument("--sessions-json", action="store_true", help="print the day's Claude sessions as JSON (for the GUI) and exit")
+ap.add_argument("--sessions-json", action="store_true", help="print the day's AI sessions as JSON (for the GUI) and exit")
 ap.add_argument("--detail", help="print the websites, Claude work, commits etc. behind one time-table row (for the GUI) and exit")
 a = ap.parse_args()
 sys.stdout = io.StringIO()  # sections are printed in display order at the end
@@ -105,7 +106,7 @@ def parse_override(text):
 
 utc_days = {x.astimezone(timezone.utc).strftime("%Y-%m-%d") for x in (start, end - timedelta(seconds=1))}
 d1, d2 = (x.encode() for x in (sorted(utc_days) * 2 if len(utc_days) == 1 else sorted(utc_days)))
-found = []  # dicts: id, proj, title, first, last, active, prompts, stamps, task_at
+raw, found = [], []  # found dicts: id, tool, proj, title, first, last, active, prompts, stamps, task_at
 if not a.no_claude:
     for f in glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl")):
         if datetime.fromtimestamp(os.path.getmtime(f)).astimezone() < start:
@@ -135,30 +136,39 @@ if not a.no_claude:
                 prompts.append((t, " ".join(c.split())))
         if not stamps:
             continue
-        stamps.sort()
         sid = os.path.splitext(os.path.basename(f))[0]
         proj = os.path.basename(os.path.dirname(f)).replace("-var-www-html-", "").lstrip("-")
-        m = TICKET.search(title) or next((TICKET.search(p) for _, p in prompts if TICKET.search(p)), None)
-        base = "Non-work / personal" if NONWORK.search(proj) else m.group(1) if m else f"Claude: {proj}"
-        mentions = [(t, TICKET.search(p).group(1)) for t, p in prompts if TICKET.search(p)]  # task follows the latest ticket you typed
-        rules = parse_override((cfg.get("overrides") or {}).get(sid))
+        raw.append({"id": sid, "tool": "Claude", "proj": proj, "title": title, "branch": ", ".join(branches),
+                    "stamps": sorted(stamps), "prompts": prompts})
+for reader in () if a.no_chats else (S.cursor_chats, S.copilot_chats):
+    try:
+        raw += reader(start, end)
+    except Exception as e:  # locked database or changed format must not break the report
+        print(f"=== AI CHATS ===\n(could not read {reader.__name__}: {e})\n")
 
-        def task_at(t, base=base, mentions=mentions, rules=rules):
-            mins = t.hour * 60 + t.minute
-            hit = [tk for m0, tk in rules if m0 <= mins]
-            if hit:
-                return hit[-1]
-            if not base.startswith("Claude:") and base != "Non-work / personal":
-                cur = base
-                for mt, tk in mentions:
-                    if mt <= t:
-                        cur = tk
-                return cur
-            return base
+for c in raw:  # every AI session, whatever the tool, gets its task the same way
+    sid, proj, title, stamps, prompts = c["id"], c["proj"], c["title"], c["stamps"], c["prompts"]
+    m = TICKET.search(title) or next((TICKET.search(p) for _, p in prompts if TICKET.search(p)), None) or (TICKET.search(c["branch"]) if c["tool"] != "Claude" else None)
+    own = f"{c['tool']}: {proj}"  # fallback key when no ticket is mentioned
+    base = "Non-work / personal" if NONWORK.search(proj) else m.group(1) if m else own
+    mentions = [(t, TICKET.search(p).group(1)) for t, p in prompts if TICKET.search(p)]  # task follows the latest ticket you typed
+    rules = parse_override((cfg.get("overrides") or {}).get(sid))
 
-        act = sum((min(y - x, CAP) for x, y in zip(stamps, stamps[1:])), timedelta())
-        found.append({"id": sid, "proj": proj, "title": title, "first": stamps[0], "last": stamps[-1], "active": act,
-                      "prompts": prompts, "stamps": stamps, "branch": ", ".join(branches), "task_at": task_at, "auto": base})
+    def task_at(t, base=base, own=own, mentions=mentions, rules=rules):
+        mins = t.hour * 60 + t.minute
+        hit = [tk for m0, tk in rules if m0 <= mins]
+        if hit:
+            return hit[-1]
+        if base not in (own, "Non-work / personal"):
+            cur = base
+            for mt, tk in mentions:
+                if mt <= t:
+                    cur = tk
+            return cur
+        return base
+
+    act = sum((min(y - x, CAP) for x, y in zip(stamps, stamps[1:])), timedelta())
+    found.append({**c, "first": stamps[0], "last": stamps[-1], "active": act, "task_at": task_at, "auto": base})
 found.sort(key=lambda s: s["first"])
 
 if a.sessions_json:
@@ -238,7 +248,7 @@ for e in events:
         carry, carry_t = e[3], now
 anchored = 0
 for e in events:  # commit anchors
-    if e[3] == NOCTX or e[3].startswith("Claude: "):
+    if e[3] == NOCTX or e[3].startswith(("Claude: ", "Cursor: ", "Copilot: ")):
         for ct, ck, repo, _h, _s in commits:
             if e[0] < ct <= e[0] + ANCHOR and (e[1] in ("b", "s") or norm(repo) in norm(e[4]) or norm(e[4]) in norm(repo)):
                 e[3] = ck
@@ -396,9 +406,9 @@ if a.detail:
             for page, d in sorted(pages.items(), key=lambda kv: -kv[1]):
                 print(f"         {mins(d):>4}  {page[:100]}")
     if claude:
-        print("\n=== CLAUDE ===")
+        print("\n=== AI SESSIONS ===")
         for s, d, prompts in sorted(claude.values(), key=lambda c: -c[1]):
-            print(f"{mins(d):>5}  [{s['proj']}] {s['title'] or '(untitled session)'}")
+            print(f"{mins(d):>5}  [{s['tool']} · {s['proj']}] {s['title'] or '(untitled session)'}")
             for t, x in sorted(set(prompts)):
                 print(f"         {t:%H:%M}  {S.redact(x)[:100]}")
     mine = [c for c in commits if TMAP.get(c[1], c[1]) == a.detail]
@@ -422,9 +432,9 @@ if a.detail:
             print(f"{t:%H:%M}  {c[:110]}")
     sys.exit(0)
 total = lambda sp: sum(sp.values(), timedelta())
-print(f"=== TIME BY TASK (browser, Claude, meetings, editor, terminal; estimated) - full length {fmt(sum(map(total, length.values()), timedelta()))}, day share {fmt(tot)}{' (scaled down to time at the PC)' if capped else ''} ===")
+print(f"=== TIME BY TASK (browser, AI chats, meetings, editor, terminal; estimated) - full length {fmt(sum(map(total, length.values()), timedelta()))}, day share {fmt(tot)}{' (scaled down to time at the PC)' if capped else ''} ===")
 mx = max(map(total, length.values()), default=timedelta(1))
-LABEL = (("web", "b"), ("claude", "c"), ("meeting", "m"), ("editor", "e"), ("shell", "s"))
+LABEL = (("web", "b"), ("ai", "c"), ("meeting", "m"), ("editor", "e"), ("shell", "s"))
 for k, s in sorted(length.items(), key=lambda kv: -total(kv[1])):
     v = total(s)
     if v < timedelta(minutes=1):
@@ -433,8 +443,8 @@ for k, s in sorted(length.items(), key=lambda kv: -total(kv[1])):
     if ncommits.get(k):
         src += f" · {ncommits[k]} commit{'s' if ncommits[k] > 1 else ''}"
     trow(v, k, mx, src, names.get(k, ""))
-print("(First column: full length, with whole Claude sessions and meetings. These overlap, so rows add up to more than your day.\n"
-      " share: what the row gets of the day, for a timesheet. Parallel sessions or meetings split shared minutes equally,\n"
+print("(First column: full length, with whole AI sessions and meetings. These overlap, so rows add up to more than your day.\n"
+      " share: what the row gets of the day, for a timesheet. Parallel AI sessions or meetings split shared minutes equally,\n"
       " meetings are not shrunk, and everything else is scaled so the shares never exceed time at the PC.\n"
       " Events with no ticket take the ticket of a nearby commit. Time asleep or shut down, and offline work, are not counted.)\n")
 
@@ -448,7 +458,7 @@ else:
     for x, y in pc_sleep:
         print(f"Asleep  {x:%H:%M} -> {y:%H:%M}  ({fmt(y - x)})")
     for x, y, dur in quiet:
-        print(f"Quiet   {x:%H:%M} -> {y:%H:%M}  ({fmt(dur)} with no browser, Claude, editor, terminal or meeting activity)")
+        print(f"Quiet   {x:%H:%M} -> {y:%H:%M}  ({fmt(dur)} with no browser, AI chat, editor, terminal or meeting activity)")
     print(f"Summary: on {fmt(on_t)}, asleep {fmt(sl_t)}, quiet {fmt(idle_t)}  ->  about {fmt(max(timedelta(), on_t - sl_t - idle_t))} actively at the PC")
     print("(Ubuntu does not log screen lock, so locked time shows up as quiet.)")
 print()
@@ -570,10 +580,10 @@ print("\n=== TICKETS TOUCHED ===")
 for k in sorted(tickets, key=lambda x: (x.split('-')[0], int(x.split('-')[1]))):
     print(f"{k}  {tickets[k]}")
 
-if not a.no_claude:
-    print("\n=== CLAUDE CODE SESSIONS (read from local files; uses no tokens) ===")
+if not (a.no_claude and a.no_chats):
+    print("\n=== AI SESSIONS: Claude Code, Cursor, Copilot Chat (read from local files; uses no tokens) ===")
     for s in found:
-        print(f"{s['first']:%H:%M}-{s['last']:%H:%M}  {fmt(s['active']):>7} active  [{s['proj']}{' @ ' + s['branch'] if s['branch'] else ''}]  {s['title'][:70]}")
+        print(f"{s['first']:%H:%M}-{s['last']:%H:%M}  {fmt(s['active']):>7} active  [{s['tool']} · {s['proj']}{' @ ' + s['branch'] if s['branch'] else ''}]  {s['title'][:70]}")
         for t, p in s["prompts"][:5]:
             print(f"      {t:%H:%M}  {p[:110]}")
         if len(s["prompts"]) > 5:
@@ -584,6 +594,6 @@ if not a.no_claude:
 # ---------------- print sections in display order ----------------
 text, sys.stdout = sys.stdout.getvalue(), sys.__stdout__
 parts = re.split(r"(?m)^(?==== )", text)
-ORDER = ["TIME BY TASK", "GIT COMMITS", "MEETINGS", "CLAUDE", "TICKETS", "BROWSER", "PC ACTIVITY", "EDITOR", "TERMINAL", "SITES", "ACTIVITY HIGHLIGHTS", "SEARCHES"]
+ORDER = ["TIME BY TASK", "GIT COMMITS", "MEETINGS", "AI", "TICKETS", "BROWSER", "PC ACTIVITY", "EDITOR", "TERMINAL", "SITES", "ACTIVITY HIGHLIGHTS", "SEARCHES"]
 rank = lambda p: next((i for i, k in enumerate(ORDER) if p.startswith("=== " + k)), 9)
 print("\n".join(p.rstrip("\n") + "\n" for p in sorted((p for p in parts if p.strip()), key=rank)))

@@ -163,7 +163,7 @@ def reassign(task=None):
         sessions = json.loads(subprocess.run(cmd, capture_output=True, text=True).stdout or "[]")
     except ValueError:
         sessions = []
-    win = tk.Toplevel(root); win.title(f"Reassign Claude sessions - {d.get()}"); win.geometry("1150x560"); win.transient(root); win.grab_set()
+    win = tk.Toplevel(root); win.title(f"Reassign AI sessions - {d.get()}"); win.geometry("1150x560"); win.transient(root); win.grab_set()
     tk.Label(win, justify="left", fg="#444", text='Task for each session: "AD-32", or split by time: "09:20 AD-32, 14:00 PRIM-5841" '
              "(a task applies from its time until the next one).\nLeave blank to use the automatic task. Then press Run again.").pack(anchor="w", padx=8, pady=6)
     holder = tk.Frame(win); holder.pack(fill="both", expand=True, padx=8)
@@ -182,7 +182,7 @@ def reassign(task=None):
             tk.Button(cell, text="-> " + task, command=lambda v=v: v.set(task), bg="#2b5797", fg="white").pack(side="right", padx=2)
         tk.Entry(cell, textvariable=v, width=14).pack(side="left")
     if not sessions:
-        tk.Label(inner, text="No Claude sessions that day.").grid(row=0, column=0, padx=8, pady=8)
+        tk.Label(inner, text="No AI sessions that day.").grid(row=0, column=0, padx=8, pady=8)
 
     def ok():
         ov = {k: v.get().strip() for k, v in vars_.items() if v.get().strip()}
@@ -283,7 +283,7 @@ def run(*_):
                 out.insert("end", dur, bt + ("dur",)); out.insert("end", "\t" + task + "\t", bt)
                 out.insert("end", " " * int(nbar or 0), bt + ("bar",)); out.insert("end", "\t" + src + "\t" + title, bt); out.insert("end", "\t" + key, bt + ("hid",)); out.insert("end", "\n", bt)
                 continue
-            bold = (head.startswith("=== GIT") and re.match(r"\d\d:\d\d ", line)) or (head.startswith("=== CLAUDE") and re.match(r"\d\d:\d\d-\d\d:\d\d ", line))
+            bold = (head.startswith("=== GIT") and re.match(r"\d\d:\d\d ", line)) or (head.startswith("=== AI") and re.match(r"\d\d:\d\d-\d\d:\d\d ", line))
             tag = "bold" if bold else "gap" if "---- gap" in line else "repo" if line.startswith("[") and line.endswith("]") else ""
             out.insert("end", line + "\n", (f"b{i}", tag) if tag else (f"b{i}",))
     out.nsecs = len(secs)

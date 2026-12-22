@@ -171,6 +171,107 @@ def project_of(path):
     return m.group(1) if m else (os.path.basename(os.path.dirname(path)) or "?")
 
 
+# ---------------- AI chats other than Claude Code: Cursor, GitHub Copilot Chat ----------------
+CURSOR_DB = "~/.config/Cursor/User/globalStorage/state.vscdb"
+VSCODE = ["~/.config/Code/User", "~/.config/Code - Insiders/User", "~/.config/VSCodium/User"]
+
+def _chat(tool, sid, folder, title, branches, stamps, prompts):
+    prompts = sorted((t, " ".join(x.split())) for t, x in prompts if x and x.strip())
+    return {"id": sid, "tool": tool, "proj": os.path.basename(folder.rstrip("/")) if folder else "no folder",
+            "title": title or (prompts[0][1][:60] if prompts else ""), "branch": ", ".join(branches),
+            "stamps": sorted(stamps), "prompts": prompts}
+
+def cursor_chats(start, end):
+    path = os.path.expanduser(CURSOR_DB)
+    if not os.path.exists(path):
+        return []
+    out = []
+    db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)  # read-only; safe while Cursor is running
+    for (val,) in db.execute("select value from cursorDiskKV where key >= 'composerData:' and key < 'composerData;'").fetchall():
+        try:
+            c = json.loads(val)
+            cid = c["composerId"]
+            made = datetime.fromtimestamp(c.get("createdAt", 0) / 1000).astimezone()
+            last = c.get("lastUpdatedAt")
+            if made >= end or (last and datetime.fromtimestamp(last / 1000).astimezone() < start):
+                continue
+        except (TypeError, ValueError, KeyError):
+            continue
+        stamps, prompts = [], []
+        for (b,) in db.execute("select value from cursorDiskKV where key >= ? and key < ?", (f"bubbleId:{cid}:", f"bubbleId:{cid};")):
+            try:
+                b = json.loads(b)
+                t = datetime.fromisoformat(b["createdAt"].replace("Z", "+00:00")).astimezone()
+            except (TypeError, ValueError, KeyError, AttributeError):
+                continue
+            if start <= t < end:
+                stamps.append(t)
+                if b.get("type") == 1:  # 1 = you, 2 = the model
+                    prompts.append((t, b.get("text") or ""))
+        if stamps:
+            folder = ((c.get("workspaceIdentifier") or {}).get("uri") or {}).get("fsPath", "")
+            branches = [x["branchName"] for r in c.get("trackedGitRepos") or [] for x in r.get("branches") or []]
+            out.append(_chat("Cursor", cid, folder, c.get("name"), branches, stamps, prompts))
+    db.close()
+    return out
+
+def _load_copilot(f):
+    """A .json file is the whole session; a .jsonl file is a snapshot (kind 0) followed by edits (1 set, 2 append)."""
+    if f.endswith(".json"):
+        with open(f, encoding="utf-8") as fh:
+            return json.load(fh)
+    doc = {}
+    with open(f, encoding="utf-8") as fh:
+        for line in fh:
+            op = json.loads(line)
+            kind, keys, v = op.get("kind"), op.get("k"), op.get("v")
+            if kind == 0:
+                doc = v
+                continue
+            node = doc
+            for k in keys[:-1]:
+                node = node[k]
+            if kind == 1:
+                node[keys[-1]] = v
+            elif kind == 2:
+                lst = node[keys[-1]] if isinstance(node, list) else node.setdefault(keys[-1], [])
+                if "i" in op:
+                    del lst[op["i"]:]
+                lst.extend(v or [])
+    return doc
+
+def copilot_chats(start, end):
+    out = []
+    for user in map(os.path.expanduser, VSCODE):
+        for f in glob.glob(user + "/workspaceStorage/*/chatSessions/*.json*") + glob.glob(user + "/globalStorage/emptyWindowChatSessions/*.json*"):
+            if datetime.fromtimestamp(os.path.getmtime(f)).astimezone() < start:
+                continue
+            try:
+                doc = _load_copilot(f)
+                stamps, prompts = [], []
+                for r in doc.get("requests") or []:
+                    if not r.get("timestamp"):
+                        continue
+                    t = datetime.fromtimestamp(r["timestamp"] / 1000).astimezone()
+                    took = ((r.get("result") or {}).get("timings") or {}).get("totalElapsed") or 0
+                    for x, mine in ((t, True), (t + timedelta(milliseconds=took), False)):
+                        if start <= x < end:
+                            stamps.append(x)
+                            if mine:
+                                prompts.append((x, (r.get("message") or {}).get("text") or ""))
+            except Exception:  # unreadable or changed format must not break the report
+                continue
+            if stamps:
+                folder = ""
+                try:
+                    with open(os.path.join(os.path.dirname(os.path.dirname(f)), "workspace.json")) as fh:
+                        folder = unquote(urlparse(json.load(fh).get("folder", "")).path)
+                except (OSError, ValueError):
+                    pass
+                out.append(_chat("Copilot", os.path.splitext(os.path.basename(f))[0], folder, doc.get("customTitle"), [], stamps, prompts))
+    return out
+
+
 # ---------------- PC power state (boot / shutdown / sleep) ----------------
 def pc_state(start, end):
     """-> (on [(s,e)], sleep [(s,e)]) clipped to the day. Ubuntu does not log screen lock."""
