@@ -34,10 +34,8 @@ def fetch(url):
 
 
 def check(current):
-    try:
-        return newer(current, json.loads(fetch(API)))
-    except (OSError, ValueError):  # offline, rate limited or an odd tag: try again next start
-        return None
+    """-> like newer(). Raises OSError / ValueError when GitHub cannot be asked (offline, rate limit)."""
+    return newer(current, json.loads(fetch(API)))
 
 
 def install(url, sha256):

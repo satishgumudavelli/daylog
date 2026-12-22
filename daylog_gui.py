@@ -339,28 +339,56 @@ def merge_task(e):  # right-click a ticket row -> count its time under another t
 out.bind("<Button-3>", merge_task)
 
 # ---- self-update (installed package only) ----
-def check_update():
-    current = update.installed_version(HERE)
-    if not current or cfg.get("no_update_check"):
+VERSION = update.installed_version(HERE)
+
+def offer_update(found):
+    version, url, sha256 = found
+    if messagebox.askyesno("Update Day Log", f"Day Log {version} is available (you have {VERSION}).\nDownload and install it now?", parent=root):
+        root.config(cursor="watch"); root.update()
+        error = update.install(url, sha256)
+        root.config(cursor="")
+        if error:
+            messagebox.showerror("Update failed", error, parent=root)
+        else:
+            os.execv(sys.executable, [sys.executable, os.path.join(HERE, "daylog_gui.py")])
+
+def check_now():  # the button: always answers, unlike the quiet check at start
+    if not VERSION:
+        messagebox.showinfo("Update Day Log", "This window runs from a source copy, which cannot update itself.\nInstall the .deb package to get updates.", parent=root)
+        return
+    root.config(cursor="watch"); root.update()
+    try:
+        found = update.check(VERSION)
+    except (OSError, ValueError) as e:
+        messagebox.showerror("Update Day Log", f"Could not check for updates: {e}", parent=root)
+        return
+    finally:
+        root.config(cursor="")
+    if found:
+        offer_update(found)
+    else:
+        messagebox.showinfo("Update Day Log", f"Day Log {VERSION} is up to date.", parent=root)
+
+tk.Button(top2, text="Check for updates", command=check_now).pack(side="right", padx=8)
+
+def check_at_start():
+    if not VERSION or cfg.get("no_update_check"):
         return
     found = []  # filled by the thread; only the Tk thread touches widgets
-    t = threading.Thread(target=lambda: found.append(update.check(current)), daemon=True); t.start()
+    def work():
+        try:
+            found.append(update.check(VERSION))
+        except (OSError, ValueError):  # offline: try again next start
+            pass
+    t = threading.Thread(target=work, daemon=True); t.start()
 
     def poll():
         if t.is_alive():
             root.after(500, poll)
         elif found and found[0]:
-            version, url, sha256 = found[0]
-            if messagebox.askyesno("Update Day Log", f"Day Log {version} is available (you have {current}).\nDownload and install it now?", parent=root):
-                root.config(cursor="watch"); root.update()
-                error = update.install(url, sha256)
-                root.config(cursor="")
-                if error:
-                    messagebox.showerror("Update failed", error, parent=root)
-                else:
-                    os.execv(sys.executable, [sys.executable, os.path.join(HERE, "daylog_gui.py")])
+            offer_update(found[0])
     root.after(500, poll)
 
-check_update()
+check_at_start()
 root.bind("<Return>", run)
 root.mainloop()

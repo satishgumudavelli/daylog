@@ -17,7 +17,7 @@ Shows what you worked on for a chosen date, in one window:
 
 Everything is read from local files. No API calls, **no Claude tokens used**, and nothing about you is sent anywhere.
 
-The one network use: when the window of the installed package opens, it asks GitHub for the latest release. If there is a newer one it asks you first, verifies the download's checksum and installs it with the system password dialog. Turn it off with `"no_update_check": true` in `~/.config/daylog.json`. Versions before 1.6.0 have no updater and need one manual install.
+The one network use: when the window of the installed package opens, it asks GitHub for the latest release. If there is a newer one it asks you first, verifies the download's checksum and installs it with the system password dialog. The **Check for updates** button does the same on demand. Turn the check at start off with `"no_update_check": true` in `~/.config/daylog.json`. Versions before 1.6.0 have no updater and need one manual install.
 
 ## Install (Debian / Ubuntu)
 
