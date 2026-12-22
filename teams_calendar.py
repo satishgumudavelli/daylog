@@ -69,7 +69,10 @@ from datetime import datetime, timedelta, timezone
 
 from sources import BROWSERS
 
-ROOT = os.path.expanduser("~/.config/teams-for-linux/Partitions")
+ROOTS = [os.path.expanduser(p + "/teams-for-linux/Partitions") for p in (
+    "~/.config",  # deb / AppImage
+    "~/snap/teams-for-linux/current/.config",  # snap keeps its own home folder
+    "~/.var/app/com.github.IsmaelMartinez.teams_for_linux/config")]  # Flatpak
 
 
 CACHE = os.path.expanduser("~/.cache/daylog/teams.json")
@@ -172,7 +175,7 @@ def meetings(start, end, me_tokens):
         cache = {}
     done, ended, topics = cache.get("files", {}), cache.get("ended", {}), cache.get("topics", {})
     calls, names, msgs = cache.get("calls", {}), cache.get("names", {}), cache.get("msgs", {})
-    dirs = glob.glob(ROOT + "/*/IndexedDB/*.leveldb") + glob.glob(ROOT + "/*/WebStorage/*/IndexedDB/*.leveldb")
+    dirs = [d for r in ROOTS for sub in ("/*/IndexedDB/*.leveldb", "/*/WebStorage/*/IndexedDB/*.leveldb") for d in glob.glob(r + sub)]
     for b in BROWSERS + ["~/.local/share/rusty-teams-chrome"]:  # Teams in a browser tab (or rusty-teams' hidden browser) keeps the same database
         dirs += glob.glob(os.path.expanduser(b) + "/*/IndexedDB/https_teams.*.indexeddb.leveldb")
     changed = False

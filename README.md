@@ -15,7 +15,9 @@ Shows what you worked on for a chosen date, in one window:
 - **Claude Code sessions**: sessions for that day with title, active time and your first prompts.
 - **Git commits**: your commits that day in the repos you pick.
 
-Everything is read from local files. No network, no API calls, **no Claude tokens used**.
+Everything is read from local files. No API calls, **no Claude tokens used**, and nothing about you is sent anywhere.
+
+The one network use: when the window of the installed package opens, it asks GitHub for the latest release. If there is a newer one it asks you first, verifies the download's checksum and installs it with the system password dialog. Turn it off with `"no_update_check": true` in `~/.config/daylog.json`. Versions before 1.6.0 have no updater and need one manual install.
 
 ## Install (Debian / Ubuntu)
 
@@ -55,7 +57,7 @@ Options: `--full` (every URL, not de-duplicated), `--no-claude` (skip Claude ses
 | Terminal | `~/.zsh_history`, `~/.bash_history` |
 | Editor | `~/.config/Cursor/User/History`, `~/.config/Code/User/History` |
 | PC on / asleep | `last -x reboot`, kernel journal (`journalctl -k`) |
-| Teams meetings | `~/.config/teams-for-linux/Partitions/*/IndexedDB` , browser profile and `~/.local/share/rusty-teams-chrome` `IndexedDB/https_teams.*` (read-only; finished calls only) |
+| Teams meetings | `~/.config/teams-for-linux/Partitions/*/IndexedDB` (snap: `~/snap/teams-for-linux/current/.config/...`, Flatpak: `~/.var/app/com.github.IsmaelMartinez.teams_for_linux/config/...`) , browser profile and `~/.local/share/rusty-teams-chrome` `IndexedDB/https_teams.*` (read-only; finished calls only) |
 | Git | `git log --all` in the selected repos, filtered by `git config user.name` |
 
 ## Work / non-work sites

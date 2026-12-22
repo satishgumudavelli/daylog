@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Tk front-end for daylog.py (must sit in the same folder).
 Repo list + selection persist in ~/.config/daylog.json."""
-import calendar, glob, json, os, re, subprocess, sys, tkinter as tk
+import calendar, glob, json, os, re, subprocess, sys, threading, tkinter as tk
 from datetime import date, datetime
-from tkinter import filedialog, scrolledtext, simpledialog
+from tkinter import filedialog, messagebox, scrolledtext, simpledialog
+import update
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CFG = os.path.expanduser("~/.config/daylog.json")
@@ -337,5 +338,29 @@ def merge_task(e):  # right-click a ticket row -> count its time under another t
         save_cfg(); run()
 out.bind("<Button-3>", merge_task)
 
+# ---- self-update (installed package only) ----
+def check_update():
+    current = update.installed_version(HERE)
+    if not current or cfg.get("no_update_check"):
+        return
+    found = []  # filled by the thread; only the Tk thread touches widgets
+    t = threading.Thread(target=lambda: found.append(update.check(current)), daemon=True); t.start()
+
+    def poll():
+        if t.is_alive():
+            root.after(500, poll)
+        elif found and found[0]:
+            version, url, sha256 = found[0]
+            if messagebox.askyesno("Update Day Log", f"Day Log {version} is available (you have {current}).\nDownload and install it now?", parent=root):
+                root.config(cursor="watch"); root.update()
+                error = update.install(url, sha256)
+                root.config(cursor="")
+                if error:
+                    messagebox.showerror("Update failed", error, parent=root)
+                else:
+                    os.execv(sys.executable, [sys.executable, os.path.join(HERE, "daylog_gui.py")])
+    root.after(500, poll)
+
+check_update()
 root.bind("<Return>", run)
 root.mainloop()
