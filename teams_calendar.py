@@ -67,6 +67,8 @@ def all_values(d):
 import re, html
 from datetime import datetime, timedelta, timezone
 
+from sources import BROWSERS
+
 ROOT = os.path.expanduser("~/.config/teams-for-linux/Partitions")
 
 
@@ -171,6 +173,8 @@ def meetings(start, end, me_tokens):
     done, ended, topics = cache.get("files", {}), cache.get("ended", {}), cache.get("topics", {})
     calls, names, msgs = cache.get("calls", {}), cache.get("names", {}), cache.get("msgs", {})
     dirs = glob.glob(ROOT + "/*/IndexedDB/*.leveldb") + glob.glob(ROOT + "/*/WebStorage/*/IndexedDB/*.leveldb")
+    for b in BROWSERS + ["~/.local/share/rusty-teams-chrome"]:  # Teams in a browser tab (or rusty-teams' hidden browser) keeps the same database
+        dirs += glob.glob(os.path.expanduser(b) + "/*/IndexedDB/https_teams.*.indexeddb.leveldb")
     changed = False
     for d in dirs:
         for f in glob.glob(os.path.join(d, "*.ldb")) + glob.glob(os.path.join(d, "*.log")):

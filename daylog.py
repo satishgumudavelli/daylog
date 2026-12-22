@@ -34,6 +34,7 @@ ap.add_argument("--gui", action="store_true", help="tab-separated time table (us
 ap.add_argument("--full", action="store_true", help="show every page, not deduped by path")
 ap.add_argument("--sites-json", action="store_true", help="print the day's sites as JSON (for the GUI) and exit")
 ap.add_argument("--sessions-json", action="store_true", help="print the day's Claude sessions as JSON (for the GUI) and exit")
+ap.add_argument("--detail", help="print the websites, Claude work, commits etc. behind one time-table row (for the GUI) and exit")
 a = ap.parse_args()
 sys.stdout = io.StringIO()  # sections are printed in display order at the end
 
@@ -204,7 +205,7 @@ def trow(v, name, mxv, src="", title=""):  # one table row: tab-separated for th
 # ticket of a commit made within ANCHOR after them (Claude/editor: only in that commit's repo).
 events = [[S.wk(t), "b", (title or "", url), None, ""] for t, title, url in rows]
 for s in found:
-    events += [[t, "c", s["task_at"](t), None, s["proj"], t2] for t, t2 in zip(s["stamps"], s["stamps"][1:] + [None])]  # [5] = next stamp of the same session
+    events += [[t, "c", s["task_at"](t), None, s["proj"], t2, s] for t, t2 in zip(s["stamps"], s["stamps"][1:] + [None])]  # [5] = next stamp of the same session, [6] = session
 events += [[t, "e", path, None, S.project_of(path)] for t, path, _ in ed_ev]
 events += [[t, "s", S.redact(cmd), None, ""] for t, cmd in sh_ev]
 events.sort(key=lambda e: e[0])
@@ -250,26 +251,67 @@ def on_end(t):
 spent, site_t, site_n, site_gt, group_t, group_n = {}, {}, {}, {}, {}, {}
 TMAP = (cfg.get("task_map") or {}).get(a.date, {})  # GUI right-click: count one ticket's time under another, per day
 add = lambda task, kind, d: (lambda task: spent.setdefault(task, {k: timedelta() for k in "bcmse"}).__setitem__(kind, spent[task][kind] + d))(TMAP.get(task, task))
+picked = []  # events behind the --detail row
 # Sources add up independently: a Claude session owns its own active time (its next prompt/reply, capped),
-# even while a meeting runs; web/editor/shell share one timeline and are reduced by meeting time.
-nxt_other, last_o, cl = {}, None, []  # cl: union of Claude time already counted
-for i in range(len(events) - 1, -1, -1):
-    if events[i][1] != "c":
-        nxt_other[i], last_o = last_o, events[i][0]
-for i in sorted(range(len(events)), key=lambda j: (events[j][1] != "c", j)):  # Claude first, so others can skip its time
-    now, kind, _p, task, _pr, *rest = events[i]
-    nxt = (rest[0] if rest else None) if kind == "c" else nxt_other[i]
+# even while a meeting runs; web/editor/shell share one timeline and are reduced by Claude and meeting time.
+def share(segs):  # [(start, end)] -> what each gets when time they overlap is split equally
+    got = [timedelta() for _ in segs]
+    live = [(i, x, y) for i, (x, y) in enumerate(segs) if y > x]
+    on, prev = set(), None
+    for t, k, i in sorted([(x, 1, i) for i, x, _ in live] + [(y, -1, i) for i, _, y in live]):
+        if on and t > prev:
+            d = (t - prev - cover(prev, t, pc_sleep)) / len(on)
+            for j in on:
+                got[j] += d
+        prev = t
+        on.add(i) if k > 0 else on.discard(i)
+    return got
+
+def meet_key(x, title):
+    k = TICKET.search(title)
+    return k.group(1) if k else f"Meeting: {title[:40]}" if title != "Teams call" else f"Meeting: unnamed call {x:%H:%M}"
+
+actual = {}  # task -> Claude / meeting time before any splitting or scaling, shown next to the counted share
+def note(task, kind, d):
+    a_ = actual.setdefault(TMAP.get(task, task), {"c": timedelta(), "m": timedelta()})
+    a_[kind] += d
+
+c_ix = [j for j, e in enumerate(events) if e[1] == "c"]
+c_seg, c_raw = [], {}
+for j in c_ix:
+    now, nxt = events[j][0], events[j][5]
     seg = min(nxt - now, CAP) if nxt else timedelta()
     lim = on_end(now)
     if lim:
         seg = min(seg, max(timedelta(), lim - now))  # nothing counts after the PC shut down
-    d = max(timedelta(), seg - (cover(now, now + seg, cl) if kind == "c" else cover(now, now + seg, merged) + cover(now, now + seg, cl)) - cover(now, now + seg, pc_sleep))
-    if kind == "c" and seg:  # sessions running at the same time count each minute once (first session in time order owns it)
-        if cl and now <= cl[-1][1]:
-            cl[-1] = (cl[-1][0], max(cl[-1][1], now + seg))
-        else:
-            cl.append((now, now + seg))
+    c_seg.append((now, now + seg))
+    c_raw[j] = max(timedelta(), seg - cover(now, now + seg, pc_sleep))
+    note(events[j][3], "c", c_raw[j])
+c_share = dict(zip(c_ix, share(c_seg)))  # sessions running at the same time split those minutes
+cl = []  # union of Claude time, so web/editor/shell do not count it again
+for x, y in sorted(c_seg):
+    if cl and x <= cl[-1][1]:
+        cl[-1] = (cl[-1][0], max(cl[-1][1], y))
+    else:
+        cl.append((x, y))
+nxt_other, last_o = {}, None
+for i in range(len(events) - 1, -1, -1):
+    if events[i][1] != "c":
+        nxt_other[i], last_o = last_o, events[i][0]
+for i in range(len(events)):
+    now, kind, _p, task, _pr, *rest = events[i]
+    if kind == "c":
+        d = c_share[i]
+    else:
+        nxt = nxt_other[i]
+        seg = min(nxt - now, CAP) if nxt else timedelta()
+        lim = on_end(now)
+        if lim:
+            seg = min(seg, max(timedelta(), lim - now))
+        d = max(timedelta(), seg - cover(now, now + seg, merged) - cover(now, now + seg, cl) - cover(now, now + seg, pc_sleep))
     add(task, kind, d)
+    if a.detail and TMAP.get(task, task) == a.detail:
+        picked.append((now, kind, _p, c_raw[i] if kind == "c" else d, rest))
     if kind == "b":
         dom = S.domain(_p[1])
         site_t[dom] = site_t.get(dom, timedelta()) + d
@@ -278,9 +320,9 @@ for i in sorted(range(len(events)), key=lambda j: (events[j][1] != "c", j)):  # 
         site_gt[(dom, g)] = site_gt.get((dom, g), timedelta()) + d
         group_t[g] = group_t.get(g, timedelta()) + d
         group_n[g] = group_n.get(g, 0) + 1
-for ms_, me_, title in merged:
-    k = TICKET.search(title)
-    add(k.group(1) if k else f"Meeting: {title[:40]}" if title != "Teams call" else f"Meeting: unnamed call {ms_:%H:%M}", "m", me_ - ms_)
+for m, d in zip(meets, share([(m["start"], m["end"]) for m in meets])):  # overlapping meetings split the overlap
+    add(meet_key(m["start"], m["title"]), "m", d)
+    note(meet_key(m["start"], m["title"]), "m", m["end"] - m["start"])
 
 if a.sites_json:
     sys.stdout = sys.__stdout__
@@ -302,34 +344,99 @@ if pc_on:  # quiet time is needed early: the day's total is capped at the time a
         if not ins and y - x > GAP: idle.append((x, y))
     idle_t, quiet = timedelta(), []
     for x, y in sorted(idle):
-        dur = cover(x, y, pc_on) - cover(x, y, pc_sleep)
+        dur = cover(x, y, pc_on) - cover(x, y, pc_sleep) - cover(x, y, merged)  # a long meeting is not quiet
         if dur > GAP:
             idle_t += dur
             quiet.append((x, y, dur))
     on_t, sl_t = sum((y - x for x, y in pc_on), timedelta()), cover(start, end, pc_sleep)
     active = max(timedelta(), on_t - sl_t - idle_t)
 
+# full length of each row: whole Claude sessions and meetings, nothing split between parallel ones or scaled
+length = {k: {**sp, **actual.get(k, {})} for k, sp in spent.items()}
 tot = sum((sum(s.values(), timedelta()) for s in spent.values()), timedelta())
 if pc_on and tot > active > timedelta():  # sources overlap (Claude + meetings), but you can't work more than you were at the PC
-    f = active / tot
+    mt = sum((sp["m"] for sp in spent.values()), timedelta())  # meetings are recorded facts: never shrunk
+    keep = "m" if mt < active else ""
+    f = (active - mt) / (tot - mt) if keep else active / tot
     for sp in spent.values():
         for k in sp:
-            sp[k] = sp[k] * f
+            if k != keep:
+                sp[k] = sp[k] * f
     capped, tot = True, active
 else:
     capped = False
-print(f"=== TIME BY TASK (browser, Claude, meetings, editor, terminal; estimated) - total {fmt(tot)}{' (scaled down to time at the PC)' if capped else ''} ===")
-mx = max((sum(s.values(), timedelta()) for s in spent.values()), default=timedelta(1))
+
+def mins(d):  # full length, like the main number of the row
+    m = d.total_seconds() / 60
+    return f"{m:.0f}m" if m >= 1 else "<1m"
+
+if a.detail:
+    sys.stdout = sys.__stdout__
+    web, claude, files, cmds = {}, {}, {}, []
+    for now, kind, p, d, rest in picked:
+        if kind == "b":
+            title, url = p
+            site = web.setdefault(S.domain(url), {})
+            page = title or re.sub(r"[?#].*", "", url)
+            site[page] = site.get(page, timedelta()) + d
+        elif kind == "c":
+            t2, s = rest
+            c = claude.setdefault(s["id"], [s, timedelta(), []])
+            c[1] += d
+            c[2] += [(t, x) for t, x in s["prompts"] if now <= t < (t2 or end)]
+        elif kind == "e":
+            files[p] = files.get(p, 0) + 1
+        else:
+            cmds.append((now, p))
+    total = lambda pages: sum(pages.values(), timedelta())
+    if web:
+        print("=== WEBSITES ===")
+        for dom, pages in sorted(web.items(), key=lambda kv: -total(kv[1])):
+            print(f"{mins(total(pages)):>5}  {dom}")
+            for page, d in sorted(pages.items(), key=lambda kv: -kv[1]):
+                print(f"         {mins(d):>4}  {page[:100]}")
+    if claude:
+        print("\n=== CLAUDE ===")
+        for s, d, prompts in sorted(claude.values(), key=lambda c: -c[1]):
+            print(f"{mins(d):>5}  [{s['proj']}] {s['title'] or '(untitled session)'}")
+            for t, x in sorted(set(prompts)):
+                print(f"         {t:%H:%M}  {S.redact(x)[:100]}")
+    mine = [c for c in commits if TMAP.get(c[1], c[1]) == a.detail]
+    if mine:
+        print("\n=== COMMITS ===")
+        for t, _k, repo, h, subj in mine:
+            print(f"{t:%H:%M}  {repo}  {h}  {subj}")
+    meet = [(m["start"], m["end"], m["title"]) for m in meets
+            if TMAP.get(meet_key(m["start"], m["title"]), meet_key(m["start"], m["title"])) == a.detail]
+    if meet:
+        print("\n=== MEETINGS ===")
+        for x, y, t in meet:
+            print(f"{x:%H:%M}-{y:%H:%M}  {t}")
+    if files:
+        print("\n=== EDITOR (saves) ===")
+        for path, n in sorted(files.items(), key=lambda kv: -kv[1]):
+            print(f"{n:>5}  {path}")
+    if cmds:
+        print("\n=== TERMINAL ===")
+        for t, c in sorted(cmds):
+            print(f"{t:%H:%M}  {c[:110]}")
+    sys.exit(0)
+total = lambda sp: sum(sp.values(), timedelta())
+print(f"=== TIME BY TASK (browser, Claude, meetings, editor, terminal; estimated) - full length {fmt(sum(map(total, length.values()), timedelta()))}, day share {fmt(tot)}{' (scaled down to time at the PC)' if capped else ''} ===")
+mx = max(map(total, length.values()), default=timedelta(1))
 LABEL = (("web", "b"), ("claude", "c"), ("meeting", "m"), ("editor", "e"), ("shell", "s"))
-for k, s in sorted(spent.items(), key=lambda kv: -sum(kv[1].values(), timedelta())):
-    v = sum(s.values(), timedelta())
+for k, s in sorted(length.items(), key=lambda kv: -total(kv[1])):
+    v = total(s)
     if v < timedelta(minutes=1):
         continue
-    src = " + ".join(f"{n} {fmt(s[x])}" for n, x in LABEL if s[x] >= timedelta(minutes=1))
+    src = f"share {fmt(total(spent[k]))} · " + " + ".join(f"{n} {fmt(s[x])}" for n, x in LABEL if s[x] >= timedelta(minutes=1))
     if ncommits.get(k):
         src += f" · {ncommits[k]} commit{'s' if ncommits[k] > 1 else ''}"
     trow(v, k, mx, src, names.get(k, ""))
-print("(Events with no ticket take the ticket of a nearby commit when one exists. Claude time (parallel sessions counted once) and meetings each count in full, so a day can total more than the clock; web/terminal time inside Claude or meeting time goes to those; time after shutdown or asleep is never counted. Offline work is not counted.)\n")
+print("(First column: full length, with whole Claude sessions and meetings. These overlap, so rows add up to more than your day.\n"
+      " share: what the row gets of the day, for a timesheet. Parallel sessions or meetings split shared minutes equally,\n"
+      " meetings are not shrunk, and everything else is scaled so the shares never exceed time at the PC.\n"
+      " Events with no ticket take the ticket of a nearby commit. Time asleep or shut down, and offline work, are not counted.)\n")
 
 # ---------------- PC activity ----------------
 print("=== PC ACTIVITY (boot and sleep from system logs) ===")
@@ -348,7 +455,7 @@ print()
 
 # ---------------- meetings section ----------------
 if not a.no_teams and meets:
-    print(f"=== MEETINGS (from Teams for Linux data, {fmt(sum((e - s for s, e, _ in merged), timedelta()))}) ===")
+    print(f"=== MEETINGS (from Teams data: Linux app and browser, {fmt(sum((e - s for s, e, _ in merged), timedelta()))}) ===")
     for m in meets:
         print(f"{m['start']:%H:%M}-{m['end']:%H:%M}  {fmt(m['end'] - m['start']):>7}  {m['title'][:60]}  ({m['people']} people)")
         if m.get("names"):
@@ -356,7 +463,7 @@ if not a.no_teams and meets:
     print()
 
 if not a.no_teams and not meets:
-    print("=== MEETINGS (from Teams for Linux data) ===")
+    print("=== MEETINGS (from Teams data: Linux app and browser) ===")
     print("None found. A meeting appears only after it has ended and Teams has saved the call record,")
     print("and only if your name is in its participant list (name matched from the Author field or --me).\n")
 

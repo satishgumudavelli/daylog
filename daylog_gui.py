@@ -251,13 +251,15 @@ out.tag_config("gap", foreground="#b36b00", font=("monospace", 10, "italic"))
 out.tag_config("hid", elide=True)  # full task key, used by right-click merge
 out.tag_config("repo", foreground="#2b5797", font=("monospace", 10, "bold"))
 
-def run(*_):
+def report_cmd(*extra):
     repos = [lb.get(i) for i in lb.curselection()]
-    cmd = [sys.executable, os.path.join(HERE, "daylog.py"), d.get(), "--gui", "--repos", *repos]
-    if full.get():
-        cmd.append("--full")
+    cmd = [sys.executable, os.path.join(HERE, "daylog.py"), d.get(), *extra, "--repos", *repos]
     if author.get().strip():
         cmd += ["--author", author.get().strip()]
+    return cmd
+
+def run(*_):
+    cmd = report_cmd("--gui", *(["--full"] if full.get() else []))
     save_cfg()
     out.delete("1.0", "end")
     out.insert("end", "Running...\n"); out.update()
@@ -299,11 +301,25 @@ def all_secs(hide):
 tk.Button(top2, text="Expand all", command=lambda: all_secs(False)).pack(side="right", padx=2)
 tk.Button(top2, text="Collapse all", command=lambda: all_secs(True)).pack(side="right")
 
-def row_task(e):  # double-click a ticket row in the time table -> reassign sessions to it
-    line = out.get("current linestart", "current lineend").split("\t")
-    if len(line) > 1 and re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", line[1].strip()):
-        reassign(line[1].strip())
-out.bind("<Double-Button-1>", row_task)
+def row_details(e):  # click a time-table row -> popup with what is behind it
+    line = out.get(f"@{e.x},{e.y} linestart", f"@{e.x},{e.y} lineend").split("\t")
+    if len(line) <= 5 or not line[5].strip() or out.tag_ranges("sel"):
+        return
+    key = line[5].strip()
+    out.config(cursor="watch"); out.update()
+    r = subprocess.run(report_cmd(f"--detail={key}"), capture_output=True, text=True)
+    out.config(cursor="")
+    win = tk.Toplevel(root); win.title(f"{key} - {d.get()} - {line[0]}"); win.geometry("900x600"); win.transient(root)
+    win.bind("<Escape>", lambda e: win.destroy())
+    bot = tk.Frame(win); bot.pack(side="bottom", fill="x", padx=8, pady=6)
+    tk.Button(bot, text="Close", command=win.destroy).pack(side="right")
+    if re.fullmatch(r"[A-Z][A-Z0-9]+-\d+", key):
+        tk.Button(bot, text="Reassign sessions...", command=lambda: (win.destroy(), reassign(key))).pack(side="left")
+    box = scrolledtext.ScrolledText(win, font=(MONO, 10), wrap="none")
+    box.pack(fill="both", expand=True, padx=8, pady=(8, 0))
+    box.insert("end", r.stdout + r.stderr or "Nothing recorded for this row.")
+    box.config(state="disabled")
+out.bind("<ButtonRelease-1>", row_details)
 
 def merge_task(e):  # right-click a ticket row -> count its time under another ticket
     line = out.get(f"@{e.x},{e.y} linestart", f"@{e.x},{e.y} lineend").split("\t")
